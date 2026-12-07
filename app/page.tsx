@@ -27,6 +27,7 @@ import type {
   PaymentMethod,
   Product,
   ProductCategory,
+  ProductUnit,
 } from '@/types/database';
 
 const CATEGORIES: Array<'All' | ProductCategory> = [
@@ -38,36 +39,58 @@ const CATEGORIES: Array<'All' | ProductCategory> = [
   'Pantry',
 ];
 
+const CATEGORY_LABELS: Record<'All' | ProductCategory, string> = {
+  All: 'ทั้งหมด',
+  Produce: 'ผักและผลไม้',
+  Dairy: 'นมและผลิตภัณฑ์จากนม',
+  Bakery: 'เบเกอรี่',
+  Meat: 'เนื้อสัตว์',
+  Pantry: 'ของแห้งและเครื่องปรุง',
+};
+
+const UNIT_LABELS: Record<ProductUnit, string> = {
+  kg: 'กก.',
+  item: 'ชิ้น',
+  pack: 'แพ็ก',
+};
+
+const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  'Credit Card': 'บัตรเครดิต',
+  'Mobile Pay': 'สแกนจ่าย / Mobile Pay',
+  Cash: 'เงินสด',
+};
+
 const TAX_RATE = 0.07;
 const CART_STORAGE_KEY = 'freshmart_cart_v1';
 
 const PROMO_CODES: Record<string, number> = {
-  FRESH10: 0.1,  // 10% off
-  SAVE5: 5,      // Flat $5 off
+  FRESH10: 0.1, // ลด 10%
+  SAVE50: 50,   // ลด 50 บาท
 };
+
+const formatBaht = (amount: number) =>
+  `฿${Number(amount).toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 
 export default function StorefrontPage() {
   const supabase = useMemo(() => createClient(), []);
 
-  // Catalog state
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
   const [selectedCategory, setSelectedCategory] = useState<'All' | ProductCategory>('All');
   const [organicOnly, setOrganicOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Per-product selector quantities
   const [selectedQty, setSelectedQty] = useState<Record<number, number>>({});
 
-  // Cart state
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartHydrated, setCartHydrated] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // Promo & Checkout state
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -76,7 +99,6 @@ export default function StorefrontPage() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<CheckoutReceipt | null>(null);
 
-  // Fetch products
   const fetchProducts = async () => {
     setLoading(true);
     setError(null);
@@ -106,13 +128,10 @@ export default function StorefrontPage() {
     fetchProducts();
   }, []);
 
-  // Hydrate & persist cart in localStorage
   useEffect(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
-      if (saved) {
-        setCart(JSON.parse(saved));
-      }
+      if (saved) setCart(JSON.parse(saved));
     } catch {
       // Ignore malformed storage
     } finally {
@@ -126,7 +145,6 @@ export default function StorefrontPage() {
     }
   }, [cart, cartHydrated]);
 
-  // Filtered products
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
@@ -139,7 +157,6 @@ export default function StorefrontPage() {
     });
   }, [products, selectedCategory, organicOnly, searchQuery]);
 
-  // Smart quantity helpers
   const updateCardQty = (product: Product, rawValue: number) => {
     const max = product.stock_quantity;
     if (max <= 0) return;
@@ -193,7 +210,6 @@ export default function StorefrontPage() {
     setCart((prev) => prev.filter((item) => item.product.product_id !== productId));
   };
 
-  // Cart totals
   const subtotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
     [cart]
@@ -225,11 +241,10 @@ export default function StorefrontPage() {
     if (PROMO_CODES[code]) {
       setAppliedPromo(code);
     } else {
-      alert('Invalid promo code. Try FRESH10 (10% off) or SAVE5 ($5 off).');
+      alert('โค้ดส่วนลดไม่ถูกต้อง ลองใช้ FRESH10 (ลด 10%) หรือ SAVE50 (ลด ฿50)');
     }
   };
 
-  // Atomic checkout via Supabase RPC
   const handleCheckoutSubmit = async () => {
     if (cart.length === 0) return;
     setIsSubmitting(true);
@@ -266,22 +281,22 @@ export default function StorefrontPage() {
   const downloadReceiptTxt = () => {
     if (!receipt) return;
     const lines = [
-      'FRESHMART GROCERY - DIGITAL RECEIPT',
-      `Transaction: ${receipt.transaction_code}`,
-      `Date: ${new Date(receipt.sale_date).toLocaleString()}`,
-      `Payment: ${receipt.payment_method}`,
+      'FRESHMART GROCERY - ใบเสร็จรับเงิน',
+      `เลขที่รายการ: ${receipt.transaction_code}`,
+      `วันที่: ${new Date(receipt.sale_date).toLocaleString('th-TH')}`,
+      `ชำระเงินโดย: ${PAYMENT_LABELS[receipt.payment_method] ?? receipt.payment_method}`,
       '----------------------------------------',
       ...receipt.items.map(
         (i) =>
-          `${i.name} (${i.quantity} ${i.unit} x $${Number(i.unit_price).toFixed(2)}) = $${Number(
-            i.subtotal
-          ).toFixed(2)}`
+          `${i.name} (${i.quantity} ${UNIT_LABELS[i.unit] ?? i.unit} x ${formatBaht(
+            i.unit_price
+          )}) = ${formatBaht(i.subtotal)}`
       ),
       '----------------------------------------',
-      `Subtotal: $${Number(receipt.subtotal).toFixed(2)}`,
-      `Discount: -$${Number(receipt.discount_amount).toFixed(2)}`,
-      `Tax (7%): $${Number(receipt.tax_amount).toFixed(2)}`,
-      `TOTAL:    $${Number(receipt.total_amount).toFixed(2)}`,
+      `ยอดรวมสินค้า: ${formatBaht(receipt.subtotal)}`,
+      `ส่วนลด: -${formatBaht(receipt.discount_amount)}`,
+      `ภาษี (7%): ${formatBaht(receipt.tax_amount)}`,
+      `ยอดสุทธิ: ${formatBaht(receipt.total_amount)}`,
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -294,36 +309,36 @@ export default function StorefrontPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Navbar */}
+      {/* แถบเมนูด้านบน */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-none bg-emerald-600 text-white">
               <Store className="h-5 w-5" />
             </div>
             <div>
               <h1 className="text-lg font-bold tracking-tight text-slate-900">FreshMart</h1>
-              <p className="text-xs text-slate-500">Fresh Groceries &amp; Daily Essentials</p>
+              <p className="text-xs text-slate-500">ร้านขายของชำและของสดออนไลน์</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
             <Link
               href="/admin"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-none border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
             >
               <LayoutDashboard className="h-4 w-4" />
-              <span className="hidden sm:inline">Admin / POS</span>
+              <span className="hidden sm:inline">ระบบหลังบ้าน / POS</span>
             </Link>
 
             <button
               onClick={() => setIsCartOpen(true)}
-              className="relative inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
+              className="relative inline-flex items-center gap-2 rounded-none bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
             >
               <ShoppingCart className="h-4 w-4" />
-              <span>Cart</span>
+              <span>ตะกร้า</span>
               {totalCartItems > 0 && (
-                <span className="ml-0.5 rounded-full bg-white px-2 py-0.5 text-xs font-bold text-emerald-700">
+                <span className="ml-0.5 rounded-none bg-white px-2 py-0.5 text-xs font-bold text-emerald-700">
                   {totalCartItems}
                 </span>
               )}
@@ -332,18 +347,18 @@ export default function StorefrontPage() {
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* เนื้อหาหลัก */}
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {/* Search & Filters */}
-        <div className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:flex-row md:items-center md:justify-between">
+        {/* ค้นหาและตัวกรอง */}
+        <div className="mb-6 flex flex-col gap-4 rounded-none border border-slate-200 bg-white p-4 shadow-sm md:flex-row md:items-center md:justify-between">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by product name or SKU..."
-              className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-4 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              placeholder="ค้นหาตามชื่อสินค้า หรือรหัส SKU..."
+              className="w-full rounded-none border border-slate-300 py-2 pl-9 pr-4 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
             />
           </div>
 
@@ -352,47 +367,47 @@ export default function StorefrontPage() {
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                className={`rounded-none px-3.5 py-1.5 text-xs font-semibold transition ${
                   selectedCategory === cat
                     ? 'bg-emerald-600 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                {cat}
+                {CATEGORY_LABELS[cat]}
               </button>
             ))}
 
             <button
               onClick={() => setOrganicOnly((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-none border px-3.5 py-1.5 text-xs font-semibold transition ${
                 organicOnly
                   ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
               <Leaf className="h-3.5 w-3.5" />
-              Organic Only
+              เฉพาะออร์แกนิก
             </button>
           </div>
         </div>
 
-        {/* Product Grid */}
+        {/* ตารางแสดงสินค้า */}
         {loading ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 8 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-80 animate-pulse rounded-xl border border-slate-200 bg-white p-4"
+                className="h-80 animate-pulse rounded-none border border-slate-200 bg-white p-4"
               />
             ))}
           </div>
         ) : error ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-center text-sm text-red-700">
-            Failed to load products: {error}
+          <div className="rounded-none border border-red-200 bg-red-50 p-6 text-center text-sm text-red-700">
+            โหลดข้อมูลสินค้าไม่สำเร็จ: {error}
           </div>
         ) : filteredProducts.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-slate-500">
-            No products match your current filters.
+          <div className="rounded-none border border-slate-200 bg-white p-12 text-center text-slate-500">
+            ไม่พบสินค้าที่ตรงกับตัวกรองของคุณ
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -400,11 +415,12 @@ export default function StorefrontPage() {
               const outOfStock = product.stock_quantity <= 0;
               const currentQty =
                 selectedQty[product.product_id] ?? (product.unit === 'kg' ? 0.5 : 1);
+              const unitLabel = UNIT_LABELS[product.unit] ?? product.unit;
 
               return (
                 <div
                   key={product.product_id}
-                  className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md"
+                  className="flex flex-col overflow-hidden rounded-none border border-slate-200 bg-white shadow-sm transition hover:shadow-md"
                 >
                   <div className="relative h-44 w-full bg-slate-100">
                     {product.image_url ? (
@@ -415,26 +431,26 @@ export default function StorefrontPage() {
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-slate-400">
-                        No Image
+                        ไม่มีรูปภาพ
                       </div>
                     )}
 
                     <div className="absolute left-2.5 top-2.5 flex flex-wrap gap-1.5">
-                      <span className="rounded-md bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
-                        {product.category}
+                      <span className="rounded-none bg-white/95 px-2 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
+                        {CATEGORY_LABELS[product.category] ?? product.category}
                       </span>
                       {product.is_organic && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm">
+                        <span className="inline-flex items-center gap-1 rounded-none bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm">
                           <Leaf className="h-3 w-3" />
-                          Organic
+                          ออร์แกนิก
                         </span>
                       )}
                     </div>
 
                     {outOfStock && (
                       <div className="absolute inset-0 flex items-center justify-center bg-slate-900/50">
-                        <span className="rounded-full bg-red-600 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white">
-                          Out of Stock
+                        <span className="rounded-none bg-red-600 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white">
+                          สินค้าหมด
                         </span>
                       </div>
                     )}
@@ -448,18 +464,14 @@ export default function StorefrontPage() {
 
                     <div className="mb-3 flex items-baseline justify-between">
                       <p className="text-lg font-bold text-emerald-700">
-                        ${Number(product.price).toFixed(2)}
-                        <span className="text-xs font-normal text-slate-500">
-                          {' '}
-                          / {product.unit}
-                        </span>
+                        {formatBaht(product.price)}
+                        <span className="text-xs font-normal text-slate-500"> / {unitLabel}</span>
                       </p>
                       <span className="text-xs text-slate-500">
-                        Stock: {product.stock_quantity} {product.unit}
+                        คงเหลือ: {product.stock_quantity} {unitLabel}
                       </span>
                     </div>
 
-                    {/* Smart Quantity Selector */}
                     <div className="mt-auto space-y-2.5">
                       {product.unit === 'kg' ? (
                         <div className="space-y-1.5">
@@ -470,13 +482,13 @@ export default function StorefrontPage() {
                                 type="button"
                                 disabled={outOfStock || preset > product.stock_quantity}
                                 onClick={() => updateCardQty(product, preset)}
-                                className={`flex-1 rounded border py-1 text-xs font-medium transition ${
+                                className={`flex-1 rounded-none border py-1 text-xs font-medium transition ${
                                   currentQty === preset
                                     ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
                                     : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                                 } disabled:opacity-40`}
                               >
-                                {preset} kg
+                                {preset} กก.
                               </button>
                             ))}
                           </div>
@@ -491,29 +503,29 @@ export default function StorefrontPage() {
                               onChange={(e) =>
                                 updateCardQty(product, parseFloat(e.target.value) || 0.25)
                               }
-                              className="w-full rounded-md border border-slate-300 px-2.5 py-1 text-xs focus:border-emerald-500 focus:outline-none"
+                              className="w-full rounded-none border border-slate-300 px-2.5 py-1 text-xs focus:border-emerald-500 focus:outline-none"
                             />
-                            <span className="text-xs text-slate-500">kg</span>
+                            <span className="text-xs text-slate-500">กก.</span>
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-center justify-between rounded-lg border border-slate-200 px-2 py-1">
+                        <div className="flex items-center justify-between rounded-none border border-slate-200 px-2 py-1">
                           <button
                             type="button"
                             disabled={outOfStock || currentQty <= 1}
                             onClick={() => updateCardQty(product, currentQty - 1)}
-                            className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                            className="rounded-none p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
                           >
                             <Minus className="h-3.5 w-3.5" />
                           </button>
                           <span className="text-sm font-semibold">
-                            {currentQty} {product.unit}
+                            {currentQty} {unitLabel}
                           </span>
                           <button
                             type="button"
                             disabled={outOfStock || currentQty >= product.stock_quantity}
                             onClick={() => updateCardQty(product, currentQty + 1)}
-                            className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                            className="rounded-none p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -524,9 +536,9 @@ export default function StorefrontPage() {
                         type="button"
                         disabled={outOfStock}
                         onClick={() => addToCart(product)}
-                        className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:bg-slate-300"
+                        className="w-full rounded-none bg-slate-900 py-2 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:bg-slate-300"
                       >
-                        {outOfStock ? 'Out of Stock' : 'Add to Cart'}
+                        {outOfStock ? 'สินค้าหมด' : 'เพิ่มลงตะกร้า'}
                       </button>
                     </div>
                   </div>
@@ -537,15 +549,15 @@ export default function StorefrontPage() {
         )}
       </main>
 
-      {/* Slide-Over Shopping Cart */}
+      {/* ตะกร้าสินค้าแบบเลื่อนด้านข้าง */}
       {isCartOpen && (
         <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/50 backdrop-blur-xs">
-          <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+          <div className="flex h-full w-full max-w-md flex-col rounded-none bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <h2 className="text-lg font-bold">Your Cart ({totalCartItems})</h2>
+              <h2 className="text-lg font-bold">ตะกร้าสินค้า ({totalCartItems})</h2>
               <button
                 onClick={() => setIsCartOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="rounded-none p-1.5 text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -555,71 +567,74 @@ export default function StorefrontPage() {
               {cart.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center text-center text-slate-400">
                   <ShoppingCart className="mb-3 h-10 w-10" />
-                  <p className="text-sm">Your cart is empty.</p>
+                  <p className="text-sm">ยังไม่มีสินค้าในตะกร้า</p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {cart.map(({ product, quantity }) => (
-                    <div
-                      key={product.product_id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {product.name}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          ${Number(product.price).toFixed(2)} / {product.unit}
-                        </p>
-                      </div>
+                  {cart.map(({ product, quantity }) => {
+                    const unitLabel = UNIT_LABELS[product.unit] ?? product.unit;
+                    return (
+                      <div
+                        key={product.product_id}
+                        className="flex items-center justify-between gap-3 rounded-none border border-slate-200 p-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {product.name}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {formatBaht(product.price)} / {unitLabel}
+                          </p>
+                        </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() =>
-                            updateCartItemQty(
-                              product.product_id,
-                              quantity - (product.unit === 'kg' ? 0.25 : 1)
-                            )
-                          }
-                          className="rounded border border-slate-200 p-1 hover:bg-slate-100"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </button>
-                        <span className="w-14 text-center text-xs font-semibold">
-                          {quantity} {product.unit}
-                        </span>
-                        <button
-                          onClick={() =>
-                            updateCartItemQty(
-                              product.product_id,
-                              quantity + (product.unit === 'kg' ? 0.25 : 1)
-                            )
-                          }
-                          className="rounded border border-slate-200 p-1 hover:bg-slate-100"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() =>
+                              updateCartItemQty(
+                                product.product_id,
+                                quantity - (product.unit === 'kg' ? 0.25 : 1)
+                              )
+                            }
+                            className="rounded-none border border-slate-200 p-1 hover:bg-slate-100"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="w-14 text-center text-xs font-semibold">
+                            {quantity} {unitLabel}
+                          </span>
+                          <button
+                            onClick={() =>
+                              updateCartItemQty(
+                                product.product_id,
+                                quantity + (product.unit === 'kg' ? 0.25 : 1)
+                              )
+                            }
+                            className="rounded-none border border-slate-200 p-1 hover:bg-slate-100"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
 
-                      <div className="text-right">
-                        <p className="text-sm font-bold">
-                          ${(product.price * quantity).toFixed(2)}
-                        </p>
-                        <button
-                          onClick={() => removeFromCart(product.product_id)}
-                          className="text-xs text-red-500 hover:underline"
-                        >
-                          <Trash2 className="ml-auto mt-1 h-3.5 w-3.5" />
-                        </button>
+                        <div className="text-right">
+                          <p className="text-sm font-bold">
+                            {formatBaht(product.price * quantity)}
+                          </p>
+                          <button
+                            onClick={() => removeFromCart(product.product_id)}
+                            className="text-xs text-red-500 hover:underline"
+                          >
+                            <Trash2 className="ml-auto mt-1 h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
             {cart.length > 0 && (
-              <div className="border-t border-slate-200 bg-slate-50 p-5 space-y-4">
+              <div className="space-y-4 border-t border-slate-200 bg-slate-50 p-5">
                 <form onSubmit={handleApplyPromo} className="flex gap-2">
                   <div className="relative flex-1">
                     <Tag className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -627,36 +642,36 @@ export default function StorefrontPage() {
                       type="text"
                       value={promoInput}
                       onChange={(e) => setPromoInput(e.target.value)}
-                      placeholder="Promo (FRESH10 or SAVE5)"
-                      className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-emerald-500 focus:outline-none"
+                      placeholder="โค้ดส่วนลด (FRESH10 หรือ SAVE50)"
+                      className="w-full rounded-none border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
                   <button
                     type="submit"
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-100"
+                    className="rounded-none border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-100"
                   >
-                    Apply
+                    ใช้โค้ด
                   </button>
                 </form>
 
                 <div className="space-y-1.5 text-sm">
                   <div className="flex justify-between text-slate-600">
-                    <span>Subtotal</span>
-                    <span>${subtotal.toFixed(2)}</span>
+                    <span>ยอดรวมสินค้า</span>
+                    <span>{formatBaht(subtotal)}</span>
                   </div>
                   {discountAmount > 0 && (
                     <div className="flex justify-between text-emerald-600">
-                      <span>Discount ({appliedPromo})</span>
-                      <span>-${discountAmount.toFixed(2)}</span>
+                      <span>ส่วนลด ({appliedPromo})</span>
+                      <span>-{formatBaht(discountAmount)}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-slate-600">
-                    <span>Tax (7%)</span>
-                    <span>${taxAmount.toFixed(2)}</span>
+                    <span>ภาษีมูลค่าเพิ่ม (7%)</span>
+                    <span>{formatBaht(taxAmount)}</span>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
-                    <span>Total</span>
-                    <span>${finalTotal.toFixed(2)}</span>
+                    <span>ยอดสุทธิ</span>
+                    <span>{formatBaht(finalTotal)}</span>
                   </div>
                 </div>
 
@@ -665,9 +680,9 @@ export default function StorefrontPage() {
                     setCheckoutError(null);
                     setIsCheckoutOpen(true);
                   }}
-                  className="w-full rounded-lg bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
+                  className="w-full rounded-none bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
                 >
-                  Proceed to Checkout
+                  ดำเนินการชำระเงิน
                 </button>
               </div>
             )}
@@ -675,35 +690,35 @@ export default function StorefrontPage() {
         </div>
       )}
 
-      {/* Checkout Modal */}
+      {/* หน้าต่างชำระเงิน */}
       {isCheckoutOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-none bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-bold">Complete Order</h3>
+              <h3 className="text-lg font-bold">ยืนยันการสั่งซื้อ</h3>
               <button
                 onClick={() => setIsCheckoutOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                className="rounded-none p-1 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <p className="mb-3 text-sm text-slate-600">Select a payment method:</p>
+            <p className="mb-3 text-sm text-slate-600">เลือกช่องทางการชำระเงิน:</p>
             <div className="mb-5 grid grid-cols-3 gap-2.5">
               {(
                 [
-                  { label: 'Credit Card', icon: CreditCard },
-                  { label: 'Mobile Pay', icon: Smartphone },
-                  { label: 'Cash', icon: Banknote },
+                  { value: 'Credit Card', label: 'บัตรเครดิต', icon: CreditCard },
+                  { value: 'Mobile Pay', label: 'สแกนจ่าย', icon: Smartphone },
+                  { value: 'Cash', label: 'เงินสด', icon: Banknote },
                 ] as const
-              ).map(({ label, icon: Icon }) => (
+              ).map(({ value, label, icon: Icon }) => (
                 <button
-                  key={label}
+                  key={value}
                   type="button"
-                  onClick={() => setPaymentMethod(label)}
-                  className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition ${
-                    paymentMethod === label
+                  onClick={() => setPaymentMethod(value)}
+                  className={`flex flex-col items-center gap-1.5 rounded-none border p-3 text-xs font-semibold transition ${
+                    paymentMethod === value
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
@@ -714,15 +729,15 @@ export default function StorefrontPage() {
               ))}
             </div>
 
-            <div className="mb-5 rounded-xl bg-slate-50 p-4 text-sm">
+            <div className="mb-5 rounded-none bg-slate-50 p-4 text-sm">
               <div className="flex justify-between font-bold text-slate-900">
-                <span>Amount Due</span>
-                <span>${finalTotal.toFixed(2)}</span>
+                <span>ยอดที่ต้องชำระ</span>
+                <span>{formatBaht(finalTotal)}</span>
               </div>
             </div>
 
             {checkoutError && (
-              <div className="mb-4 rounded-lg bg-red-50 p-3 text-xs text-red-700">
+              <div className="mb-4 rounded-none bg-red-50 p-3 text-xs text-red-700">
                 {checkoutError}
               </div>
             )}
@@ -730,67 +745,68 @@ export default function StorefrontPage() {
             <button
               disabled={isSubmitting}
               onClick={handleCheckoutSubmit}
-              className="w-full rounded-lg bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              className="w-full rounded-none bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
             >
-              {isSubmitting ? 'Processing Order...' : `Pay $${finalTotal.toFixed(2)}`}
+              {isSubmitting ? 'กำลังดำเนินการ...' : `ชำระเงิน ${formatBaht(finalTotal)}`}
             </button>
           </div>
         </div>
       )}
 
-      {/* Printable Digital Receipt Modal */}
+      {/* ใบเสร็จดิจิทัล */}
       {receipt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-none bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between print:hidden">
               <div className="flex items-center gap-2 text-emerald-600">
                 <CheckCircle2 className="h-6 w-6" />
-                <h3 className="text-lg font-bold text-slate-900">Order Confirmed</h3>
+                <h3 className="text-lg font-bold text-slate-900">สั่งซื้อสำเร็จ</h3>
               </div>
               <button
                 onClick={() => setReceipt(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                className="rounded-none p-1 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 font-mono text-xs">
+            <div className="rounded-none border border-dashed border-slate-300 bg-slate-50 p-4 font-mono text-xs">
               <p className="text-center text-sm font-bold">FRESHMART GROCERY</p>
               <p className="text-center text-slate-500">{receipt.transaction_code}</p>
               <p className="mb-3 text-center text-slate-500">
-                {new Date(receipt.sale_date).toLocaleString()} • {receipt.payment_method}
+                {new Date(receipt.sale_date).toLocaleString('th-TH')} •{' '}
+                {PAYMENT_LABELS[receipt.payment_method] ?? receipt.payment_method}
               </p>
 
               <div className="space-y-1.5 border-y border-dashed border-slate-300 py-3">
                 {receipt.items.map((item) => (
                   <div key={item.product_id} className="flex justify-between gap-2">
                     <span className="truncate">
-                      {item.name} ({item.quantity} {item.unit})
+                      {item.name} ({item.quantity} {UNIT_LABELS[item.unit] ?? item.unit})
                     </span>
-                    <span className="shrink-0">${Number(item.subtotal).toFixed(2)}</span>
+                    <span className="shrink-0">{formatBaht(item.subtotal)}</span>
                   </div>
                 ))}
               </div>
 
               <div className="mt-3 space-y-1">
                 <div className="flex justify-between">
-                  <span>Subtotal</span>
-                  <span>${Number(receipt.subtotal).toFixed(2)}</span>
+                  <span>ยอดรวมสินค้า</span>
+                  <span>{formatBaht(receipt.subtotal)}</span>
                 </div>
                 {Number(receipt.discount_amount) > 0 && (
                   <div className="flex justify-between text-emerald-700">
-                    <span>Discount</span>
-                    <span>-${Number(receipt.discount_amount).toFixed(2)}</span>
+                    <span>ส่วนลด</span>
+                    <span>-{formatBaht(receipt.discount_amount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Tax (7%)</span>
-                  <span>${Number(receipt.tax_amount).toFixed(2)}</span>
+                  <span>ภาษีมูลค่าเพิ่ม (7%)</span>
+                  <span>{formatBaht(receipt.tax_amount)}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-300 pt-1.5 text-sm font-bold">
-                  <span>TOTAL</span>
-                  <span>${Number(receipt.total_amount).toFixed(2)}</span>
+                  <span>ยอดสุทธิ</span>
+                  <span>{formatBaht(receipt.total_amount)}</span>
                 </div>
               </div>
             </div>
@@ -798,17 +814,17 @@ export default function StorefrontPage() {
             <div className="mt-5 flex gap-2.5 print:hidden">
               <button
                 onClick={() => window.print()}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 py-2.5 text-sm font-semibold hover:bg-slate-50"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-none border border-slate-300 py-2.5 text-sm font-semibold hover:bg-slate-50"
               >
                 <Printer className="h-4 w-4" />
-                Print
+                พิมพ์ใบเสร็จ
               </button>
               <button
                 onClick={downloadReceiptTxt}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-none bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
               >
                 <Download className="h-4 w-4" />
-                Download
+                ดาวน์โหลด
               </button>
             </div>
           </div>
