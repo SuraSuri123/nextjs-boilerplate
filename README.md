@@ -1,36 +1,25 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ร้านของชำ · สต็อกและยอดขาย
 
-## Getting Started
+เว็บสำหรับร้านของชำเล็ก ๆ ใช้งานบนมือถือเป็นหลัก ไม่ต้องล็อกอิน ไม่มีใบเสร็จ
 
-First, run the development server:
+- **ขาย** (`/`) แตะสินค้าเพื่อใส่รายการ สินค้าชั่งน้ำหนักใส่เป็น กก. เลือกเงินสดหรือโอน คิดเงินทอนให้
+- **สต็อก** (`/stock`) ดูของเหลือ ของใกล้หมด รับของเข้า นับสต็อก เพิ่มและแก้ไขสินค้า
+- **สรุปรายได้** (`/summary`) รายวันและรายเดือน: รายได้ ต้นทุน กำไร จำนวนบิล เงินสดและโอน ยกเลิกบิลที่บันทึกผิดได้
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## ติดตั้ง (Setup)
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. สร้างโปรเจกต์ที่ [supabase.com](https://supabase.com) (ฟรี)
+2. เปิด SQL Editor วางไฟล์ `supabase/schema.sql` แล้วกด Run
+3. คัดลอก `.env.example` เป็น `.env.local` แล้วใส่ URL และ anon key จาก Project Settings → API
+4. `npm install` แล้ว `npm run dev` เปิด http://localhost:3000
+5. ขึ้นเว็บจริง: deploy บน Vercel แล้วใส่ตัวแปร env สองตัวเดียวกัน
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## โครงสร้าง (Structure)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `supabase/schema.sql` tables and all write functions (checkout, void, receive, count, summaries). Money is `numeric`, days are Asia/Bangkok, every stock change is logged in `stock_movements`.
+- `lib/api.ts` the only file that talks to the database. A Rust API or the Flutter app can call the same SQL functions.
+- `app/page.tsx` sell, `app/stock/page.tsx` stock, `app/summary/page.tsx` income summary.
 
-## Learn More
+## หมายเหตุ
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+ไม่มีล็อกอิน: ใครมีลิงก์เว็บก็บันทึกการขายและแก้สต็อกได้ อย่าแชร์ลิงก์ให้คนนอก
