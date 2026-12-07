@@ -16,9 +16,48 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import type { Product, ProductCategory, ProductUnit, SaleWithItems } from '@/types/database';
+import type {
+  PaymentMethod,
+  Product,
+  ProductCategory,
+  ProductUnit,
+  SaleStatus,
+  SaleWithItems,
+} from '@/types/database';
 
 type SortField = 'name' | 'category' | 'price' | 'stock_quantity';
+
+const CATEGORY_LABELS: Record<ProductCategory, string> = {
+  Produce: 'ผักและผลไม้',
+  Dairy: 'นมและผลิตภัณฑ์จากนม',
+  Bakery: 'เบเกอรี่',
+  Meat: 'เนื้อสัตว์',
+  Pantry: 'ของแห้งและเครื่องปรุง',
+};
+
+const UNIT_LABELS: Record<ProductUnit, string> = {
+  kg: 'กก.',
+  item: 'ชิ้น',
+  pack: 'แพ็ก',
+};
+
+const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  'Credit Card': 'บัตรเครดิต',
+  'Mobile Pay': 'สแกนจ่าย / Mobile Pay',
+  Cash: 'เงินสด',
+};
+
+const STATUS_LABELS: Record<SaleStatus, string> = {
+  completed: 'สำเร็จ',
+  pending: 'รอดำเนินการ',
+  refunded: 'คืนเงินแล้ว',
+};
+
+const formatBaht = (amount: number) =>
+  `฿${Number(amount).toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 
 export default function AdminDashboardPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -27,12 +66,10 @@ export default function AdminDashboardPage() {
   const [sales, setSales] = useState<SaleWithItems[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Sorting & Inline Edits
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortAsc, setSortAsc] = useState(true);
   const [edits, setEdits] = useState<Record<number, { price: string; stock_quantity: string }>>({});
 
-  // Add Product Modal
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newProduct, setNewProduct] = useState({
     sku: '',
@@ -80,7 +117,6 @@ export default function AdminDashboardPage() {
     loadDashboard();
   }, []);
 
-  // KPIs
   const kpis = useMemo(() => {
     const completedSales = sales.filter((s) => s.status === 'completed');
     const totalRevenue = completedSales.reduce((acc, s) => acc + Number(s.total_amount), 0);
@@ -98,7 +134,6 @@ export default function AdminDashboardPage() {
     return { totalRevenue, totalOrders, netProfit, lowStockCount };
   }, [sales, products]);
 
-  // Sorted products
   const sortedProducts = useMemo(() => {
     return [...products].sort((a, b) => {
       const valA = a[sortField];
@@ -121,7 +156,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Inline Save
   const handleSaveProduct = async (productId: number) => {
     const draft = edits[productId];
     if (!draft) return;
@@ -136,24 +170,22 @@ export default function AdminDashboardPage() {
       .eq('product_id', productId);
 
     if (error) {
-      alert(`Failed to update: ${error.message}`);
+      alert(`อัปเดตไม่สำเร็จ: ${error.message}`);
     } else {
       await loadDashboard();
     }
   };
 
-  // Delete Product
   const handleDeleteProduct = async (productId: number, name: string) => {
-    if (!confirm(`Delete "${name}" from inventory?`)) return;
+    if (!confirm(`ต้องการลบ "${name}" ออกจากคลังสินค้าหรือไม่?`)) return;
     const { error } = await supabase.from('products').delete().eq('product_id', productId);
     if (error) {
-      alert(`Failed to delete: ${error.message}`);
+      alert(`ลบไม่สำเร็จ: ${error.message}`);
     } else {
       await loadDashboard();
     }
   };
 
-  // Create Product
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     const { error } = await supabase.from('products').insert({
@@ -169,7 +201,7 @@ export default function AdminDashboardPage() {
     });
 
     if (error) {
-      alert(`Error adding product: ${error.message}`);
+      alert(`เพิ่มสินค้าไม่สำเร็จ: ${error.message}`);
       return;
     }
 
@@ -188,12 +220,11 @@ export default function AdminDashboardPage() {
     await loadDashboard();
   };
 
-  // Atomic Refund
   const handleRefundSale = async (saleId: number, txnCode: string) => {
-    if (!confirm(`Refund order ${txnCode} and restore stock quantities?`)) return;
+    if (!confirm(`ยืนยันการคืนเงินคำสั่งซื้อ ${txnCode} และคืนสต็อกสินค้าหรือไม่?`)) return;
     const { error } = await supabase.rpc('refund_sale', { p_sale_id: saleId });
     if (error) {
-      alert(`Refund failed: ${error.message}`);
+      alert(`คืนเงินไม่สำเร็จ: ${error.message}`);
     } else {
       await loadDashboard();
     }
@@ -204,65 +235,65 @@ export default function AdminDashboardPage() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6">
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Admin &amp; POS Dashboard</h1>
-            <p className="text-xs text-slate-500">Sales Analytics, Inventory &amp; Refunds</p>
+            <h1 className="text-xl font-bold text-slate-900">แดชบอร์ดผู้ดูแลระบบ &amp; POS</h1>
+            <p className="text-xs text-slate-500">สรุปยอดขาย คลังสินค้า และประวัติการคืนเงิน</p>
           </div>
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            className="inline-flex items-center gap-1.5 rounded-none border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
           >
             <Store className="h-4 w-4" />
-            Back to Storefront
+            กลับไปหน้าร้าน
           </Link>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:px-6">
-        {/* KPI Cards */}
+        {/* การ์ด KPI */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-none border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-semibold uppercase">Total Revenue</span>
+              <span className="text-xs font-semibold uppercase">ยอดขายรวม</span>
               <DollarSign className="h-4 w-4 text-emerald-600" />
             </div>
-            <p className="mt-2 text-2xl font-bold">${kpis.totalRevenue.toFixed(2)}</p>
+            <p className="mt-2 text-2xl font-bold">{formatBaht(kpis.totalRevenue)}</p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-none border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-semibold uppercase">Completed Orders</span>
+              <span className="text-xs font-semibold uppercase">คำสั่งซื้อสำเร็จ</span>
               <ShoppingBag className="h-4 w-4 text-blue-600" />
             </div>
             <p className="mt-2 text-2xl font-bold">{kpis.totalOrders}</p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-none border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-semibold uppercase">Net Profit</span>
+              <span className="text-xs font-semibold uppercase">กำไรสุทธิ</span>
               <TrendingUp className="h-4 w-4 text-emerald-600" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-emerald-700">${kpis.netProfit.toFixed(2)}</p>
+            <p className="mt-2 text-2xl font-bold text-emerald-700">{formatBaht(kpis.netProfit)}</p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-none border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-semibold uppercase">Low Stock (&lt; 10)</span>
+              <span className="text-xs font-semibold uppercase">สินค้าใกล้หมด (&lt; 10)</span>
               <AlertTriangle className="h-4 w-4 text-amber-500" />
             </div>
             <p className="mt-2 text-2xl font-bold text-amber-600">{kpis.lowStockCount}</p>
           </div>
         </section>
 
-        {/* Inventory CRUD Table */}
-        <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        {/* ตารางจัดการคลังสินค้า */}
+        <section className="rounded-none border border-slate-200 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-            <h2 className="text-base font-bold">Inventory Management</h2>
+            <h2 className="text-base font-bold">จัดการคลังสินค้า</h2>
             <button
               onClick={() => setIsAddOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              className="inline-flex items-center gap-1.5 rounded-none bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
               <Plus className="h-4 w-4" />
-              Add Product
+              เพิ่มสินค้าใหม่
             </button>
           </div>
 
@@ -270,20 +301,20 @@ export default function AdminDashboardPage() {
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">SKU</th>
+                  <th className="px-4 py-3">รหัส SKU</th>
                   <th className="cursor-pointer px-4 py-3" onClick={() => toggleSort('name')}>
                     <span className="inline-flex items-center gap-1">
-                      Product <ArrowUpDown className="h-3 w-3" />
+                      ชื่อสินค้า <ArrowUpDown className="h-3 w-3" />
                     </span>
                   </th>
                   <th className="cursor-pointer px-4 py-3" onClick={() => toggleSort('category')}>
                     <span className="inline-flex items-center gap-1">
-                      Category <ArrowUpDown className="h-3 w-3" />
+                      หมวดหมู่ <ArrowUpDown className="h-3 w-3" />
                     </span>
                   </th>
                   <th className="cursor-pointer px-4 py-3" onClick={() => toggleSort('price')}>
                     <span className="inline-flex items-center gap-1">
-                      Price ($) <ArrowUpDown className="h-3 w-3" />
+                      ราคา (฿) <ArrowUpDown className="h-3 w-3" />
                     </span>
                   </th>
                   <th
@@ -291,17 +322,17 @@ export default function AdminDashboardPage() {
                     onClick={() => toggleSort('stock_quantity')}
                   >
                     <span className="inline-flex items-center gap-1">
-                      Stock <ArrowUpDown className="h-3 w-3" />
+                      คงเหลือ <ArrowUpDown className="h-3 w-3" />
                     </span>
                   </th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3 text-right">จัดการ</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {loading ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                      Loading inventory...
+                      กำลังโหลดข้อมูลสินค้า...
                     </td>
                   </tr>
                 ) : (
@@ -316,12 +347,14 @@ export default function AdminDashboardPage() {
                         <td className="px-4 py-3 font-medium">
                           {p.name}{' '}
                           {p.is_organic && (
-                            <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              Organic
+                            <span className="ml-1 rounded-none bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              ออร์แกนิก
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{p.category}</td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {CATEGORY_LABELS[p.category] ?? p.category}
+                        </td>
                         <td className="px-4 py-3">
                           <input
                             type="number"
@@ -333,7 +366,7 @@ export default function AdminDashboardPage() {
                                 [p.product_id]: { ...draft, price: e.target.value },
                               }))
                             }
-                            className="w-24 rounded border border-slate-300 px-2 py-1 text-xs"
+                            className="w-24 rounded-none border border-slate-300 px-2 py-1 text-xs"
                           />
                         </td>
                         <td className="px-4 py-3">
@@ -347,28 +380,30 @@ export default function AdminDashboardPage() {
                                   [p.product_id]: { ...draft, stock_quantity: e.target.value },
                                 }))
                               }
-                              className={`w-20 rounded border px-2 py-1 text-xs ${
+                              className={`w-20 rounded-none border px-2 py-1 text-xs ${
                                 p.stock_quantity < 10
                                   ? 'border-amber-400 bg-amber-50'
                                   : 'border-slate-300'
                               }`}
                             />
-                            <span className="text-xs text-slate-500">{p.unit}</span>
+                            <span className="text-xs text-slate-500">
+                              {UNIT_LABELS[p.unit] ?? p.unit}
+                            </span>
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-2">
                             <button
                               onClick={() => handleSaveProduct(p.product_id)}
-                              title="Save changes"
-                              className="rounded-md bg-slate-900 p-1.5 text-white hover:bg-emerald-600"
+                              title="บันทึก"
+                              className="rounded-none bg-slate-900 p-1.5 text-white hover:bg-emerald-600"
                             >
                               <Save className="h-3.5 w-3.5" />
                             </button>
                             <button
                               onClick={() => handleDeleteProduct(p.product_id, p.name)}
-                              title="Delete product"
-                              className="rounded-md border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                              title="ลบสินค้า"
+                              className="rounded-none border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -383,15 +418,17 @@ export default function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* Order & Receipt History */}
-        <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        {/* ประวัติคำสั่งซื้อ */}
+        <section className="rounded-none border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-200 px-5 py-4">
-            <h2 className="text-base font-bold">Recent Orders &amp; Receipts</h2>
+            <h2 className="text-base font-bold">ประวัติคำสั่งซื้อและใบเสร็จล่าสุด</h2>
           </div>
 
           <div className="divide-y divide-slate-200">
             {sales.length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-slate-400">No sales recorded yet.</p>
+              <p className="px-5 py-8 text-center text-sm text-slate-400">
+                ยังไม่มีประวัติการขาย
+              </p>
             ) : (
               sales.map((sale) => (
                 <div key={sale.sale_id} className="p-5">
@@ -400,7 +437,7 @@ export default function AdminDashboardPage() {
                       <div className="flex items-center gap-2.5">
                         <span className="font-mono text-sm font-bold">{sale.transaction_code}</span>
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          className={`rounded-none px-2.5 py-0.5 text-xs font-semibold ${
                             sale.status === 'completed'
                               ? 'bg-emerald-100 text-emerald-700'
                               : sale.status === 'refunded'
@@ -408,39 +445,40 @@ export default function AdminDashboardPage() {
                               : 'bg-amber-100 text-amber-700'
                           }`}
                         >
-                          {sale.status}
+                          {STATUS_LABELS[sale.status] ?? sale.status}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        {new Date(sale.sale_date).toLocaleString()} • {sale.payment_method}
+                        {new Date(sale.sale_date).toLocaleString('th-TH')} •{' '}
+                        {PAYMENT_LABELS[sale.payment_method] ?? sale.payment_method}
                       </p>
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <span className="text-base font-bold">
-                        ${Number(sale.total_amount).toFixed(2)}
-                      </span>
+                      <span className="text-base font-bold">{formatBaht(sale.total_amount)}</span>
                       {sale.status !== 'refunded' && (
                         <button
                           onClick={() => handleRefundSale(sale.sale_id, sale.transaction_code)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                          className="inline-flex items-center gap-1 rounded-none border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
-                          Refund
+                          คืนเงิน
                         </button>
                       )}
                     </div>
                   </div>
 
                   {sale.sale_items && sale.sale_items.length > 0 && (
-                    <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                    <div className="mt-3 rounded-none bg-slate-50 p-3 text-xs text-slate-600">
                       {sale.sale_items.map((item) => (
                         <div key={item.sale_item_id} className="flex justify-between py-0.5">
                           <span>
-                            {item.products?.name ?? `Product #${item.product_id}`} × {item.quantity}{' '}
-                            {item.products?.unit ?? ''}
+                            {item.products?.name ?? `สินค้า #${item.product_id}`} × {item.quantity}{' '}
+                            {item.products?.unit
+                              ? UNIT_LABELS[item.products.unit] ?? item.products.unit
+                              : ''}
                           </span>
-                          <span>${Number(item.subtotal).toFixed(2)}</span>
+                          <span>{formatBaht(item.subtotal)}</span>
                         </div>
                       ))}
                     </div>
@@ -452,19 +490,19 @@ export default function AdminDashboardPage() {
         </section>
       </main>
 
-      {/* Add Product Modal */}
+      {/* หน้าต่างเพิ่มสินค้าใหม่ */}
       {isAddOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <form
             onSubmit={handleCreateProduct}
-            className="w-full max-w-md space-y-3 rounded-2xl bg-white p-6 shadow-xl"
+            className="w-full max-w-md space-y-3 rounded-none bg-white p-6 shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Add New Product</h3>
+              <h3 className="text-lg font-bold">เพิ่มสินค้าใหม่</h3>
               <button
                 type="button"
                 onClick={() => setIsAddOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100"
+                className="rounded-none p-1 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -473,17 +511,17 @@ export default function AdminDashboardPage() {
             <div className="grid grid-cols-2 gap-3">
               <input
                 required
-                placeholder="SKU (e.g. PRD-101)"
+                placeholder="รหัส SKU (เช่น PRD-101)"
                 value={newProduct.sku}
                 onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               />
               <input
                 required
-                placeholder="Product Name"
+                placeholder="ชื่อสินค้า"
                 value={newProduct.name}
                 onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
 
@@ -493,11 +531,11 @@ export default function AdminDashboardPage() {
                 onChange={(e) =>
                   setNewProduct({ ...newProduct, category: e.target.value as ProductCategory })
                 }
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               >
                 {(['Produce', 'Dairy', 'Bakery', 'Meat', 'Pantry'] as const).map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {CATEGORY_LABELS[c]}
                   </option>
                 ))}
               </select>
@@ -507,11 +545,11 @@ export default function AdminDashboardPage() {
                 onChange={(e) =>
                   setNewProduct({ ...newProduct, unit: e.target.value as ProductUnit })
                 }
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               >
                 {(['item', 'kg', 'pack'] as const).map((u) => (
                   <option key={u} value={u}>
-                    {u}
+                    {UNIT_LABELS[u]}
                   </option>
                 ))}
               </select>
@@ -522,35 +560,35 @@ export default function AdminDashboardPage() {
                 required
                 type="number"
                 step="0.01"
-                placeholder="Price"
+                placeholder="ราคาขาย (฿)"
                 value={newProduct.price}
                 onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               />
               <input
                 required
                 type="number"
                 step="0.01"
-                placeholder="Cost"
+                placeholder="ราคาทุน (฿)"
                 value={newProduct.cost_price}
                 onChange={(e) => setNewProduct({ ...newProduct, cost_price: e.target.value })}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               />
               <input
                 required
                 type="number"
-                placeholder="Stock"
+                placeholder="จำนวนสต็อก"
                 value={newProduct.stock_quantity}
                 onChange={(e) => setNewProduct({ ...newProduct, stock_quantity: e.target.value })}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-none border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
 
             <input
-              placeholder="Image URL (optional)"
+              placeholder="ลิงก์รูปภาพ URL (ไม่บังคับ)"
               value={newProduct.image_url}
               onChange={(e) => setNewProduct({ ...newProduct, image_url: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-none border border-slate-300 px-3 py-2 text-sm"
             />
 
             <label className="flex items-center gap-2 text-sm">
@@ -559,14 +597,14 @@ export default function AdminDashboardPage() {
                 checked={newProduct.is_organic}
                 onChange={(e) => setNewProduct({ ...newProduct, is_organic: e.target.checked })}
               />
-              Organic Product
+              สินค้าออร์แกนิก
             </label>
 
             <button
               type="submit"
-              className="w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+              className="w-full rounded-none bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
             >
-              Create Product
+              บันทึกสินค้า
             </button>
           </form>
         </div>
