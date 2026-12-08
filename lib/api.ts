@@ -2,7 +2,19 @@
 // To move to a Rust API later, keep these signatures and swap the bodies.
 
 import { createClient } from '@/lib/supabase/client';
-import type { CartLine, PaymentMethod, Product, ProductInput, Sale, SummaryRow } from '@/types/database';
+import type {
+  CartLine,
+  MoveReason,
+  PaymentMethod,
+  Product,
+  ProductInput,
+  ReceiveLine,
+  RemoveReason,
+  Sale,
+  StockMove,
+  StockReportRow,
+  SummaryRow,
+} from '@/types/database';
 
 let client: ReturnType<typeof createClient> | null = null;
 const db = () => (client ??= createClient());
@@ -107,4 +119,88 @@ export async function incomeSummary(from: string, to: string, group: 'day' | 'mo
     db().rpc('income_summary', { p_from: from, p_to: to, p_group: group })
   );
   return rows.map((r) => num(r, ['bills', 'revenue', 'cost', 'profit', 'cash', 'transfer']));
+}
+
+// ---------------------------------------------------------------------
+// Stock management (v3)
+// ---------------------------------------------------------------------
+
+/** Products taken off the sell screen, so they can be brought back. */
+export async function listHiddenProducts(): Promise<Product[]> {
+  const rows = await unwrap<Product[]>(
+    db().from('products').select('*').eq('is_active', false).order('name')
+  );
+  return rows.map((p) => num(p, ['price', 'cost_price', 'stock_quantity', 'low_stock_at']));
+}
+
+export function restoreProduct(productId: number): Promise<void> {
+  return unwrap(db().rpc('restore_product', { p_product_id: productId }));
+}
+
+export function renameCategory(oldName: string, newName: string) {
+  return unwrap<number>(db().rpc('rename_category', { p_old: oldName, p_new: newName }));
+}
+
+export function removeStock(productId: number, quantity: number, reason: RemoveReason, note: string | null) {
+  return unwrap<number>(
+    db().rpc('remove_stock', { p_product_id: productId, p_quantity: quantity, p_reason: reason, p_note: note })
+  );
+}
+
+export function receiveStockBatch(items: ReceiveLine[], note: string | null) {
+  return unwrap<number>(db().rpc('receive_stock_batch', { p_items: items, p_note: note }));
+}
+
+/** Stock movements, newest first. Dates are Thai days (YYYY-MM-DD), inclusive. */
+export async function listMoves(opts: {
+  from: string;
+  to: string;
+  productId?: number;
+  reasons?: MoveReason[];
+  limit?: number;
+}): Promise<StockMove[]> {
+  const from = new Date(`${opts.from}T00:00:00+07:00`).toISOString();
+  const to = new Date(new Date(`${opts.to}T00:00:00+07:00`).getTime() + 86_400_000).toISOString();
+  let q = db()
+    .from('stock_movements')
+    .select('*, products(name, unit)')
+    .gte('created_at', from)
+    .lt('created_at', to)
+    .order('movement_id', { ascending: false })
+    .limit(opts.limit ?? 300);
+  if (opts.productId) q = q.eq('product_id', opts.productId);
+  if (opts.reasons?.length) q = q.in('reason', opts.reasons);
+  const rows = await unwrap<StockMove[]>(q);
+  return rows.map((m) => ({
+    ...m,
+    change: Number(m.change),
+    balance: m.balance === null ? null : Number(m.balance),
+    unit_cost: m.unit_cost === null ? null : Number(m.unit_cost),
+  }));
+}
+
+/** Last movements of one product, newest first. */
+export async function productMoves(productId: number, limit = 50): Promise<StockMove[]> {
+  const rows = await unwrap<StockMove[]>(
+    db()
+      .from('stock_movements')
+      .select('*')
+      .eq('product_id', productId)
+      .order('movement_id', { ascending: false })
+      .limit(limit)
+  );
+  return rows.map((m) => ({
+    ...m,
+    change: Number(m.change),
+    balance: m.balance === null ? null : Number(m.balance),
+    unit_cost: m.unit_cost === null ? null : Number(m.unit_cost),
+  }));
+}
+
+/** In / out / opening / closing per product between two Thai dates (inclusive). */
+export async function stockReport(from: string, to: string): Promise<StockReportRow[]> {
+  const rows = await unwrap<StockReportRow[]>(db().rpc('stock_report', { p_from: from, p_to: to }));
+  return rows.map((r) =>
+    num(r, ['cost_price', 'opening', 'received', 'received_value', 'sold', 'removed', 'removed_value', 'adjusted', 'closing'])
+  );
 }

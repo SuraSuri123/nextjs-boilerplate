@@ -1,4 +1,4 @@
-import type { PaymentMethod, ProductUnit } from '@/types/database';
+import type { MoveReason, PaymentMethod, ProductUnit, RemoveReason } from '@/types/database';
 
 export const UNIT_LABELS: Record<ProductUnit, string> = {
   item: 'ชิ้น',
@@ -67,3 +67,31 @@ export const addMonths = (ym: string, n: number) => {
 
 export const errorText = (e: unknown) =>
   e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e);
+
+export const MOVE_LABELS: Record<MoveReason, string> = {
+  sale: 'ขาย',
+  void: 'ยกเลิกบิล',
+  receive: 'รับเข้า',
+  adjust: 'ปรับยอดนับ',
+  create: 'ยอดตั้งต้น',
+  waste: 'เสีย/หมดอายุ',
+  use: 'ใช้เอง',
+  lost: 'สูญหาย',
+  return: 'คืนผู้ขาย',
+};
+
+export const REMOVE_REASONS: RemoveReason[] = ['waste', 'use', 'lost', 'return'];
+
+export const isOut = (p: { stock_quantity: number }) => p.stock_quantity <= 0;
+export const isLow = (p: { stock_quantity: number; low_stock_at: number }) =>
+  !isOut(p) && p.stock_quantity <= p.low_stock_at;
+
+/** Date and time in Thai, e.g. "8 ธ.ค. 14:05". */
+export const dateTimeLabel = (iso: string) =>
+  new Date(iso).toLocaleString('th-TH', {
+    timeZone: TZ,
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });

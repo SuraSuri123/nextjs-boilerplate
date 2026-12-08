@@ -71,3 +71,42 @@ export interface ProductInput {
   sku: string | null;
   initial_stock: number;
 }
+
+export type MoveReason = 'sale' | 'void' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
+export type RemoveReason = 'waste' | 'use' | 'lost' | 'return';
+
+export interface StockMove {
+  movement_id: number;
+  product_id: number;
+  change: number;
+  reason: MoveReason;
+  sale_id: number | null;
+  note: string | null;
+  balance: number | null; // stock right after the change (null for rows made before v3)
+  unit_cost: number | null;
+  created_at: string;
+  products?: { name: string; unit: ProductUnit } | null;
+}
+
+export interface ReceiveLine {
+  product_id: number;
+  quantity: number;
+  unit_cost?: number | null;
+}
+
+export interface StockReportRow {
+  product_id: number;
+  name: string;
+  category: string;
+  unit: ProductUnit;
+  is_active: boolean;
+  cost_price: number;
+  opening: number;
+  received: number;
+  received_value: number;
+  sold: number;
+  removed: number;
+  removed_value: number;
+  adjusted: number;
+  closing: number;
+}
