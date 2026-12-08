@@ -1,8 +1,17 @@
 @import "tailwindcss";
 
+/*
+ * Look: a shop ledger, not a dashboard. White paper, dark ink, thin rules
+ * between rows, one green for actions. No cards, no shadows, no pills,
+ * no icons sitting in boxes, square corners everywhere.
+ */
 @theme {
   /* System fonts only: nothing to download. Thai falls back to the phone's own Thai font. */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Thai", "Leelawadee UI", "Thonburi", sans-serif;
+  --color-ink: #17191c;
+  --color-line: #e3e3df;
+  --color-brand: #1f6b40;
+  --color-brand-soft: #eef4ef;
 }
 
 html {
@@ -11,7 +20,7 @@ html {
 }
 
 body {
-  @apply bg-slate-100 font-sans text-slate-900 antialiased;
+  @apply bg-white font-sans text-ink antialiased;
 }
 
 /* Phones zoom into inputs under 16px; keep inputs at 16px. */
@@ -26,21 +35,41 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 @utility field {
-  @apply w-full rounded-none border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20;
+  @apply w-full rounded-none border border-line bg-white px-3 py-2.5 outline-none focus:border-ink;
 }
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-none px-4 py-3 font-semibold transition active:scale-[0.98] disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-2 rounded-none px-4 py-3 font-semibold disabled:opacity-40;
 }
 
 @utility btn-primary {
-  @apply btn bg-emerald-700 text-white;
+  @apply btn bg-brand text-white active:bg-ink;
 }
 
 @utility btn-ghost {
-  @apply btn border border-slate-300 bg-white text-slate-700;
+  @apply btn border border-ink text-ink active:bg-brand-soft;
 }
 
-@utility card {
-  @apply rounded-none bg-white shadow-sm ring-1 ring-slate-200;
+/* A bare icon you can tap: no box, no background. */
+@utility icon-btn {
+  @apply inline-flex items-center justify-center p-2 text-ink active:text-brand disabled:opacity-30;
+}
+
+/* A list of rows: a rule above, rules between, a rule below. */
+@utility rows {
+  @apply border-y border-line;
+}
+
+/* Text tabs used for filters: the chosen one is underlined. */
+@utility tab {
+  @apply shrink-0 border-b-2 border-transparent px-1 py-1.5 text-sm text-slate-500;
+}
+
+@utility tab-on {
+  @apply border-ink font-semibold text-ink;
+}
+
+/* Section label inside a list, e.g. a category name. */
+@utility group-label {
+  @apply px-4 pb-1 pt-4 text-xs font-semibold tracking-wide text-slate-500;
 }

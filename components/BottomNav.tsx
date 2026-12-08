@@ -13,7 +13,7 @@ const TABS = [
 export default function BottomNav() {
   const path = usePathname();
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+    <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto grid h-16 max-w-xl grid-cols-3">
         {TABS.map(({ href, label, icon: Icon }) => {
           const active = href === '/' ? path === '/' : path.startsWith(href);
@@ -22,7 +22,7 @@ export default function BottomNav() {
               key={href}
               href={href}
               className={`flex flex-col items-center justify-center gap-0.5 text-xs font-medium ${
-                active ? 'text-emerald-700' : 'text-slate-500'
+                active ? 'text-brand' : 'text-slate-500'
               }`}
             >
               <Icon className="h-6 w-6" strokeWidth={active ? 2.4 : 1.8} />

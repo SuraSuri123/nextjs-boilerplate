@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import ProductSales from '@/components/ProductSales';
 import { useToast } from '@/components/Toast';
 import { incomeSummary, salesOfDay, voidSale } from '@/lib/api';
 import {
@@ -20,7 +21,12 @@ import {
 } from '@/lib/format';
 import type { Sale, SummaryRow } from '@/types/database';
 
-type Mode = 'day' | 'month';
+type Mode = 'day' | 'month' | 'product';
+const MODES: { key: Mode; label: string }[] = [
+  { key: 'day', label: 'รายวัน' },
+  { key: 'month', label: 'รายเดือน' },
+  { key: 'product', label: 'รายสินค้า' },
+];
 
 const EMPTY: SummaryRow = { period: '', bills: 0, revenue: 0, cost: 0, profit: 0, cash: 0, transfer: 0 };
 
@@ -42,22 +48,35 @@ export default function SummaryPage() {
   const [mode, setMode] = useState<Mode>('day');
   const [day, setDay] = useState(todayTH);
   const [month, setMonth] = useState(() => todayTH().slice(0, 7));
+  const [range, setRange] = useState<'day' | 'month'>('month');
+  const byDay = mode === 'day' || (mode === 'product' && range === 'day');
 
   return (
     <>
-      <header className="sticky top-0 z-20 space-y-2 bg-slate-100/95 px-4 pb-2 pt-3 backdrop-blur">
-        <div className="grid grid-cols-2 gap-1 rounded-none bg-slate-200 p-1">
-          {(['day', 'month'] as const).map((m) => (
+      <header className="sticky top-0 z-20 border-b border-line bg-white/95 px-4 backdrop-blur">
+        <div className="grid grid-cols-3 border-b border-line">
+          {MODES.map(({ key: m, label }) => (
             <button
               key={m}
               onClick={() => setMode(m)}
-              className={`rounded-none py-2 font-semibold ${mode === m ? 'bg-white shadow-sm' : 'text-slate-600'}`}
+              className={`-mb-px border-b-2 py-2.5 text-sm font-semibold ${
+                mode === m ? 'border-ink text-ink' : 'border-transparent text-slate-500'
+              }`}
             >
-              {m === 'day' ? 'รายวัน' : 'รายเดือน'}
+              {label}
             </button>
           ))}
         </div>
-        {mode === 'day' ? (
+        {mode === 'product' && (
+          <div className="flex gap-4 pt-1">
+            {(['month', 'day'] as const).map((r) => (
+              <button key={r} onClick={() => setRange(r)} className={`tab ${range === r ? 'tab-on' : ''}`}>
+                {r === 'month' ? 'ทั้งเดือน' : 'วันเดียว'}
+              </button>
+            ))}
+          </div>
+        )}
+        {byDay ? (
           <Stepper
             label={day === todayTH() ? `วันนี้ · ${dayLabel(day)}` : dayLabel(day)}
             onPrev={() => setDay(addDays(day, -1))}
@@ -73,8 +92,10 @@ export default function SummaryPage() {
           />
         )}
       </header>
-      <main className="px-4 pb-4 pt-1">
-        {mode === 'day' ? (
+      <main className="px-4 pb-4">
+        {mode === 'product' ? (
+          byDay ? <ProductSales from={day} to={day} /> : <ProductSales from={`${month}-01`} to={monthEnd(month)} />
+        ) : mode === 'day' ? (
           <DayView key={day} day={day} />
         ) : (
           <MonthView
@@ -103,12 +124,12 @@ function Stepper({
   nextDisabled: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between">
-      <button onClick={onPrev} aria-label="ก่อนหน้า" className="rounded-none p-2 active:bg-slate-200">
+    <div className="flex items-center justify-between py-1">
+      <button onClick={onPrev} aria-label="ก่อนหน้า" className="icon-btn -ml-2">
         <ChevronLeft className="h-6 w-6" />
       </button>
       <p className="font-semibold">{label}</p>
-      <button onClick={onNext} disabled={nextDisabled} aria-label="ถัดไป" className="rounded-none p-2 active:bg-slate-200 disabled:opacity-30">
+      <button onClick={onNext} disabled={nextDisabled} aria-label="ถัดไป" className="icon-btn -mr-2">
         <ChevronRight className="h-6 w-6" />
       </button>
     </div>
@@ -117,32 +138,25 @@ function Stepper({
 
 function Totals({ t }: { t: SummaryRow }) {
   return (
-    <section className="card mb-4 p-4">
-      <p className="text-sm text-slate-500">รายได้</p>
-      <p className="text-3xl font-bold tabular-nums">{baht(t.revenue)}</p>
-      <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
-        <div>
-          <p className="text-slate-500">กำไร</p>
-          <p className={`font-semibold tabular-nums ${t.profit < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{baht(t.profit)}</p>
-        </div>
-        <div>
-          <p className="text-slate-500">ต้นทุน</p>
-          <p className="font-semibold tabular-nums">{baht(t.cost)}</p>
-        </div>
-        <div>
-          <p className="text-slate-500">จำนวนบิล</p>
-          <p className="font-semibold tabular-nums">{t.bills}</p>
-        </div>
-        <div>
-          <p className="text-slate-500">{PAYMENT_LABELS.cash}</p>
-          <p className="font-semibold tabular-nums">{baht(t.cash)}</p>
-        </div>
-        <div>
-          <p className="text-slate-500">{PAYMENT_LABELS.transfer}</p>
-          <p className="font-semibold tabular-nums">{baht(t.transfer)}</p>
-        </div>
-      </div>
+    <section className="mb-5 pt-4">
+      <p className="text-sm text-slate-500">รายได้ · {t.bills} บิล</p>
+      <p className="text-4xl font-bold tracking-tight tabular-nums">{baht(t.revenue)}</p>
+      <dl className="rows -mx-4 mt-3 divide-y divide-line text-sm">
+        <Row label="ต้นทุน" value={baht(t.cost)} />
+        <Row label="กำไร" value={baht(t.profit)} tone={t.profit < 0 ? 'text-red-600' : 'text-brand'} />
+        <Row label={PAYMENT_LABELS.cash} value={baht(t.cash)} />
+        <Row label={PAYMENT_LABELS.transfer} value={baht(t.transfer)} />
+      </dl>
     </section>
+  );
+}
+
+function Row({ label, value, tone = '' }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="flex justify-between px-4 py-2">
+      <dt className="text-slate-600">{label}</dt>
+      <dd className={`font-semibold tabular-nums ${tone}`}>{value}</dd>
+    </div>
   );
 }
 
@@ -185,21 +199,21 @@ function DayView({ day }: { day: string }) {
   return (
     <>
       <Totals t={totals} />
-      <h2 className="mb-2 font-semibold">รายการขาย</h2>
+      <h2 className="mb-1 font-semibold">รายการขาย</h2>
       {sales === null ? (
-        <div className="space-y-2">
+        <div className="-mx-4">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="card h-20 animate-pulse" />
+            <div key={i} className="h-20 animate-pulse border-b border-line bg-slate-50" />
           ))}
         </div>
       ) : sales.length === 0 ? (
         <p className="py-8 text-center text-slate-500">ไม่มีการขายในวันนี้</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="rows -mx-4 divide-y divide-line">
           {sales.map((s) => {
             const voided = s.status === 'voided';
             return (
-              <li key={s.sale_id} className={`card p-3 ${voided ? 'opacity-60' : ''}`}>
+              <li key={s.sale_id} className={`px-4 py-3 ${voided ? 'opacity-60' : ''}`}>
                 <div className="flex items-center justify-between">
                   <p className="text-sm text-slate-500">
                     {timeLabel(s.sale_date)} · {PAYMENT_LABELS[s.payment_method]}
@@ -227,7 +241,7 @@ function DayView({ day }: { day: string }) {
                   <button
                     onClick={() => cancel(s)}
                     disabled={busyId === s.sale_id}
-                    className="mt-2 inline-flex items-center gap-1 rounded-none px-2 py-1 text-sm text-red-600 active:bg-red-50 disabled:opacity-50"
+                    className="-ml-1 mt-1 inline-flex items-center gap-1 py-1 text-sm text-red-600 disabled:opacity-50"
                   >
                     <RotateCcw className="h-4 w-4" /> ยกเลิกบิล
                   </button>
@@ -261,30 +275,30 @@ function MonthView({ month, onPickDay }: { month: string; onPickDay: (day: strin
 
   return (
     <>
-      {error && <p className="mb-3 rounded-none bg-red-50 p-3 text-sm text-red-700">โหลดไม่สำเร็จ: {error}</p>}
+      {error && <p className="my-3 border-l-2 border-red-600 pl-3 text-sm text-red-700">โหลดไม่สำเร็จ: {error}</p>}
       <Totals t={totals} />
       {rows && rows.length > 0 && (
         <p className="mb-2 text-sm text-slate-500">
           เฉลี่ยต่อวันที่ขาย {baht(totals.revenue / rows.length)} · กำไร {baht(totals.profit / rows.length)}
         </p>
       )}
-      <h2 className="mb-2 font-semibold">แยกตามวัน</h2>
+      <h2 className="mb-1 font-semibold">แยกตามวัน</h2>
       {rows === null ? (
-        <div className="card h-64 animate-pulse" />
+        <div className="h-64 animate-pulse bg-slate-50" />
       ) : rows.length === 0 ? (
         <p className="py-8 text-center text-slate-500">ไม่มีการขายในเดือนนี้</p>
       ) : (
-        <ul className="card divide-y divide-slate-100 overflow-hidden">
+        <ul className="rows -mx-4 divide-y divide-line">
           {[...rows].reverse().map((r) => (
             <li key={r.period}>
-              <button onClick={() => onPickDay(r.period)} className="w-full px-4 py-2.5 text-left active:bg-slate-50">
+              <button onClick={() => onPickDay(r.period)} className="w-full px-4 py-2.5 text-left active:bg-brand-soft">
                 <div className="flex items-baseline justify-between">
                   <span className="font-medium">{dayLabel(r.period)}</span>
                   <span className="font-semibold tabular-nums">{baht(r.revenue)}</span>
                 </div>
                 <div className="mt-1 flex items-center gap-2">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-none bg-slate-100">
-                    <div className="h-full rounded-none bg-emerald-600" style={{ width: `${(r.revenue / max) * 100}%` }} />
+                  <div className="h-1 flex-1">
+                    <div className="h-full bg-brand" style={{ width: `${(r.revenue / max) * 100}%` }} />
                   </div>
                   <span className="w-32 text-right text-xs text-slate-500 tabular-nums">
                     {r.bills} บิล · กำไร {baht(r.profit)}

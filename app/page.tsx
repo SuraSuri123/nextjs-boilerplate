@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Minus, Plus, Search, Trash2 } from 'lucide-react';
+import ProductImage from '@/components/ProductImage';
 import Sheet from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import { cachedProducts, checkout, listProducts } from '@/lib/api';
@@ -79,6 +80,8 @@ export default function SellPage() {
     );
   }, [products, search, category]);
 
+  const withImages = useMemo(() => shown.some((p) => p.image_url), [shown]);
+
   const inCart = useMemo(() => new Map(cart.map((l) => [l.product_id, l.quantity])), [cart]);
 
   const lines = useMemo(
@@ -137,7 +140,7 @@ export default function SellPage() {
 
   return (
     <>
-      <header className="sticky top-0 z-20 space-y-2 bg-slate-100/95 px-4 pb-2 pt-3 backdrop-blur">
+      <header className="sticky top-0 z-20 space-y-1 border-b border-line bg-white/95 px-4 pt-3 backdrop-blur">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
           <input
@@ -149,14 +152,12 @@ export default function SellPage() {
           />
         </div>
         {categories.length > 2 && (
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
+          <div className="-mx-4 flex gap-4 overflow-x-auto px-4 [scrollbar-width:none]">
             {categories.map((c) => (
               <button
                 key={c}
                 onClick={() => setCategory(c)}
-                className={`shrink-0 rounded-none px-4 py-1.5 text-sm font-medium ${
-                  category === c ? 'bg-emerald-700 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'
-                }`}
+                className={`tab ${category === c ? 'tab-on' : ''}`}
               >
                 {c}
               </button>
@@ -165,14 +166,14 @@ export default function SellPage() {
         )}
       </header>
 
-      <main className={`px-4 pt-1 ${lines.length ? 'pb-20' : 'pb-4'}`}>
+      <main className={`px-4 ${lines.length ? 'pb-20' : 'pb-4'}`}>
         {loadError && (
-          <p className="mb-3 rounded-none bg-red-50 p-3 text-sm text-red-700">โหลดสินค้าไม่สำเร็จ: {loadError}</p>
+          <p className="my-3 border-l-2 border-red-600 pl-3 text-sm text-red-700">โหลดสินค้าไม่สำเร็จ: {loadError}</p>
         )}
         {loading ? (
-          <div className="space-y-2">
+          <div className="-mx-4">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="card h-16 animate-pulse" />
+              <div key={i} className="h-14 animate-pulse border-b border-line bg-slate-50" />
             ))}
           </div>
         ) : shown.length === 0 ? (
@@ -180,13 +181,18 @@ export default function SellPage() {
             {products.length === 0 ? 'ยังไม่มีสินค้า เพิ่มได้ที่แท็บ "สต็อก"' : 'ไม่พบสินค้า'}
           </p>
         ) : (
-          <ul className="card divide-y divide-slate-100 overflow-hidden">
+          <ul className="-mx-4 divide-y divide-line border-b border-line">
             {shown.map((p) => {
               const q = inCart.get(p.product_id);
               const out = p.stock_quantity <= 0;
               const low = !out && p.stock_quantity <= p.low_stock_at;
               return (
-                <li key={p.product_id} className={`flex items-center gap-3 px-3 py-2.5 ${q ? 'bg-emerald-50' : ''}`}>
+                <li key={p.product_id} className={`flex items-center gap-2 px-4 py-2 ${q ? 'bg-brand-soft' : ''}`}>
+                  {withImages && (
+                    <button onClick={() => tapProduct(p)} disabled={out} tabIndex={-1} aria-hidden className="disabled:opacity-50">
+                      <ProductImage url={p.image_url} size={48} />
+                    </button>
+                  )}
                   <button
                     onClick={() => tapProduct(p)}
                     disabled={out}
@@ -194,31 +200,31 @@ export default function SellPage() {
                   >
                     <p className="truncate font-medium">{p.name}</p>
                     <p className="text-sm text-slate-500">
-                      <span className="font-semibold text-slate-900">{baht(p.price)}</span>/{UNIT_LABELS[p.unit]}
+                      <span className="font-semibold text-ink">{baht(p.price)}</span>/{UNIT_LABELS[p.unit]}
                       <span className={`ml-2 ${out ? 'text-red-600' : low ? 'text-amber-600' : ''}`}>
                         {out ? 'หมด' : `เหลือ ${qty(p.stock_quantity)}`}
                       </span>
                     </p>
                   </button>
                   {q ? (
-                    <div className="flex items-center rounded-none bg-white ring-1 ring-emerald-600">
+                    <div className="flex items-center text-brand">
                       <button
                         aria-label="ลด"
                         onClick={() => setQty(p, q - step(p))}
-                        className="p-2.5 text-emerald-700 active:bg-emerald-50"
+                        className="icon-btn text-brand"
                       >
                         <Minus className="h-5 w-5" />
                       </button>
                       <button
                         onClick={() => p.unit === 'kg' && setWeighing(p)}
-                        className="min-w-10 text-center font-semibold tabular-nums"
+                        className="min-w-8 text-center text-lg font-bold tabular-nums text-ink"
                       >
                         {qty(q)}
                       </button>
                       <button
                         aria-label="เพิ่ม"
                         onClick={() => setQty(p, q + step(p))}
-                        className="p-2.5 text-emerald-700 active:bg-emerald-50"
+                        className="icon-btn text-brand"
                       >
                         <Plus className="h-5 w-5" />
                       </button>
@@ -228,9 +234,9 @@ export default function SellPage() {
                       aria-label={`เพิ่ม ${p.name}`}
                       onClick={() => tapProduct(p)}
                       disabled={out}
-                      className="rounded-none bg-emerald-700 p-2.5 text-white active:scale-95 disabled:bg-slate-300"
+                      className="icon-btn text-brand disabled:text-slate-300"
                     >
-                      <Plus className="h-5 w-5" />
+                      <Plus className="h-7 w-7" strokeWidth={2.25} />
                     </button>
                   )}
                 </li>
@@ -244,7 +250,7 @@ export default function SellPage() {
         <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 px-4 pb-2">
           <button
             onClick={() => setCartOpen(true)}
-            className="mx-auto flex w-full max-w-xl items-center justify-between rounded-none bg-emerald-700 px-5 py-3.5 text-white shadow-lg active:scale-[0.99]"
+            className="mx-auto flex w-full max-w-xl items-center justify-between rounded-none bg-brand px-5 py-3.5 text-white active:bg-ink"
           >
             <span className="font-medium">{lines.length} รายการ</span>
             <span className="text-lg font-bold tabular-nums">{baht(subtotal)}</span>
@@ -266,7 +272,7 @@ export default function SellPage() {
             <p className="py-8 text-center text-slate-500">ยังไม่มีสินค้า</p>
           ) : (
             <div className="space-y-4">
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-line">
                 {lines.map(({ product: p, quantity }) => (
                   <li key={p.product_id} className="flex items-center gap-2 py-2.5">
                     <div className="min-w-0 flex-1">
@@ -279,7 +285,7 @@ export default function SellPage() {
                     <button
                       aria-label={`ลบ ${p.name}`}
                       onClick={() => setQty(p, 0)}
-                      className="rounded-none p-2 text-red-600 active:bg-red-50"
+                      className="icon-btn text-slate-400 active:text-red-600"
                     >
                       <Trash2 className="h-5 w-5" />
                     </button>
@@ -292,8 +298,8 @@ export default function SellPage() {
                   <button
                     key={m}
                     onClick={() => setPayment(m)}
-                    className={`rounded-none py-3 font-semibold ${
-                      payment === m ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-700'
+                    className={`rounded-none py-3 ${
+                      payment === m ? 'border-2 border-ink font-semibold' : 'border border-line text-slate-500'
                     }`}
                   >
                     {PAYMENT_LABELS[m]}
@@ -330,7 +336,7 @@ export default function SellPage() {
                 )}
               </div>
 
-              <dl className="space-y-1 rounded-none bg-slate-50 p-3 tabular-nums">
+              <dl className="space-y-1 border-t-2 border-ink pt-3 tabular-nums">
                 <div className="flex justify-between text-slate-600">
                   <dt>รวม</dt>
                   <dd>{baht(subtotal)}</dd>
@@ -346,7 +352,7 @@ export default function SellPage() {
                   <dd>{baht(total)}</dd>
                 </div>
                 {payment === 'cash' && receivedNum > 0 && (
-                  <div className={`flex justify-between text-lg font-semibold ${change < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                  <div className={`flex justify-between text-lg font-semibold ${change < 0 ? 'text-red-600' : 'text-brand'}`}>
                     <dt>{change < 0 ? 'ยังขาด' : 'เงินทอน'}</dt>
                     <dd>{baht(Math.abs(change))}</dd>
                   </div>
@@ -413,7 +419,7 @@ function WeightSheet({
       />
       <div className="mt-3 grid grid-cols-4 gap-2">
         {[0.25, 0.5, 1, 2].map((w) => (
-          <button key={w} onClick={() => setValue(String(w))} className="btn-ghost px-0 py-2.5">
+          <button key={w} onClick={() => setValue(String(w))} className="border border-line py-2.5 font-semibold active:bg-brand-soft">
             {qty(w)}
           </button>
         ))}

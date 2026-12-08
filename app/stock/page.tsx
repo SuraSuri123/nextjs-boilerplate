@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PackagePlus, Pencil, Plus, Search } from 'lucide-react';
 import BatchReceive from '@/components/BatchReceive';
+import ImagePicker from '@/components/ImagePicker';
+import ProductImage from '@/components/ProductImage';
 import MoveRow from '@/components/MoveRow';
 import Sheet from '@/components/Sheet';
 import StockTabs from '@/components/StockTabs';
@@ -15,11 +17,14 @@ import {
   listProducts,
   productMoves,
   receiveStock,
+  removeProductImage,
   removeStock,
   renameCategory,
   restoreProduct,
   saveProduct,
+  setProductImage,
 } from '@/lib/api';
+import { shrinkImage } from '@/lib/image';
 import {
   MOVE_LABELS,
   REMOVE_REASONS,
@@ -130,12 +135,13 @@ export default function StockPage() {
   };
 
   const grouped = sort === 'name' && !category;
+  const withImages = shown.some((p) => p.image_url);
 
   return (
     <>
-      <header className="sticky top-0 z-20 bg-slate-100/95 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-line bg-white/95 backdrop-blur">
         <StockTabs badge={counts.low + counts.out} />
-        <div className="space-y-2 px-4 pb-2 pt-3">
+        <div className="space-y-1 px-4 pt-3">
           <div className="flex gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
@@ -147,15 +153,15 @@ export default function StockPage() {
                 className="field pl-10"
               />
             </div>
-            <button onClick={() => setOpen('batch')} className="btn-ghost px-3" aria-label="รับของเข้าหลายรายการ">
-              <PackagePlus className="h-5 w-5" />
+            <button onClick={() => setOpen('batch')} className="icon-btn" aria-label="รับของเข้าหลายรายการ">
+              <PackagePlus className="h-6 w-6" />
             </button>
             <button onClick={() => setOpen('new')} className="btn-primary px-3" aria-label="เพิ่มสินค้า">
               <Plus className="h-5 w-5" />
               <span className="hidden min-[380px]:inline">เพิ่ม</span>
             </button>
           </div>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="flex gap-4">
             {FILTERS.map(({ key, label }) => {
               const n =
                 key === 'low' ? counts.low : key === 'out' ? counts.out : key === 'all' ? products.length : hidden?.length;
@@ -163,12 +169,8 @@ export default function StockPage() {
                 <button
                   key={key}
                   onClick={() => setFilter(key)}
-                  className={`rounded-none px-1 py-1.5 text-sm font-medium ${
-                    filter === key
-                      ? 'bg-emerald-700 text-white'
-                      : `bg-white ring-1 ring-slate-200 ${
-                          key === 'out' && n ? 'text-red-600' : key === 'low' && n ? 'text-amber-600' : 'text-slate-700'
-                        }`
+                  className={`tab ${filter === key ? 'tab-on' : ''} ${
+                    key === 'out' && n ? 'text-red-600' : key === 'low' && n ? 'text-amber-600' : ''
                   }`}
                 >
                   {label}
@@ -178,14 +180,12 @@ export default function StockPage() {
             })}
           </div>
           {categories.length > 1 && (
-            <div className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]">
+            <div className="-mx-4 flex gap-4 overflow-x-auto px-4 [scrollbar-width:none]">
               {[null, ...categories].map((c) => (
                 <button
                   key={c ?? '*'}
                   onClick={() => setCategory(c)}
-                  className={`shrink-0 rounded-none px-3 py-1 text-sm ${
-                    category === c ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200'
-                  }`}
+                  className={`tab ${category === c ? 'tab-on' : ''}`}
                 >
                   {c ?? 'ทุกหมวด'}
                 </button>
@@ -195,21 +195,21 @@ export default function StockPage() {
         </div>
       </header>
 
-      <main className="px-4 pb-4 pt-1">
-        <div className="mb-2 flex items-center justify-between gap-2 text-sm text-slate-500">
+      <main className="px-4 pb-4">
+        <div className="flex py-2 items-center justify-between gap-2 text-sm text-slate-500">
           <p>
-            มูลค่าสต็อก (ทุน) <span className="font-semibold text-slate-900">{baht(counts.value)}</span>
+            มูลค่าสต็อก (ทุน) <span className="font-semibold text-ink">{baht(counts.value)}</span>
           </p>
           <div className="flex items-center gap-1">
             {category && (
-              <button onClick={() => setOpen('rename')} className="p-1.5 text-slate-500" aria-label="แก้ชื่อหมวด">
+              <button onClick={() => setOpen('rename')} className="icon-btn text-slate-500" aria-label="แก้ชื่อหมวด">
                 <Pencil className="h-4 w-4" />
               </button>
             )}
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value as Sort)}
-              className="rounded-none border border-slate-300 bg-white px-2 py-1 text-sm"
+              className="rounded-none border-0 bg-transparent py-1 text-sm font-medium text-ink"
               aria-label="เรียงลำดับ"
             >
               {SORTS.map((s) => (
@@ -221,9 +221,9 @@ export default function StockPage() {
           </div>
         </div>
         {loading || (filter === 'hidden' && hidden === null) ? (
-          <div className="space-y-2">
+          <div className="-mx-4">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="card h-16 animate-pulse" />
+              <div key={i} className="h-14 animate-pulse border-b border-line bg-slate-50" />
             ))}
           </div>
         ) : shown.length === 0 ? (
@@ -235,13 +235,14 @@ export default function StockPage() {
                 : 'ไม่พบสินค้า'}
           </p>
         ) : (
-          <ul className="card divide-y divide-slate-100 overflow-hidden">
+          <ul className="rows -mx-4 divide-y divide-line">
             {shown.map((p, i) => (
               <li key={p.product_id}>
                 {grouped && (i === 0 || shown[i - 1].category !== p.category) && (
-                  <p className="bg-slate-50 px-4 py-1 text-xs font-semibold text-slate-500">{p.category}</p>
+                  <p className="group-label">{p.category}</p>
                 )}
-                <button onClick={() => setOpen(p)} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-slate-50">
+                <button onClick={() => setOpen(p)} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-brand-soft">
+                  {withImages && <ProductImage url={p.image_url} />}
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{p.name}</p>
                     <p className="truncate text-sm text-slate-500">
@@ -253,7 +254,7 @@ export default function StockPage() {
                   <div className="text-right">
                     <p
                       className={`font-semibold tabular-nums ${
-                        isOut(p) ? 'text-red-600' : isLow(p) ? 'text-amber-600' : 'text-slate-900'
+                        isOut(p) ? 'text-red-600' : isLow(p) ? 'text-amber-600' : 'text-ink'
                       }`}
                     >
                       {qty(p.stock_quantity)}
@@ -402,12 +403,15 @@ function ProductSheet({
 
   return (
     <Sheet title={p.name} onClose={onClose}>
-      <p className="mb-3 text-slate-600">
-        คงเหลือ <span className="text-2xl font-bold text-slate-900 tabular-nums">{qty(p.stock_quantity)}</span> {unit}
-        <span className="ml-2 text-sm">
-          ทุน {baht(p.cost_price)} · ขาย {baht(p.price)} · เตือนที่ {qty(p.low_stock_at)}
-        </span>
-      </p>
+      <div className="mb-3 flex items-center gap-3">
+        {p.image_url && <ProductImage url={p.image_url} size={56} />}
+        <p className="text-slate-600">
+          คงเหลือ <span className="text-2xl font-bold text-ink tabular-nums">{qty(p.stock_quantity)}</span> {unit}
+          <span className="ml-2 text-sm">
+            ทุน {baht(p.cost_price)} · ขาย {baht(p.price)} · เตือนที่ {qty(p.low_stock_at)}
+          </span>
+        </p>
+      </div>
 
       {!p.is_active && (
         <button
@@ -420,7 +424,7 @@ function ProductSheet({
       )}
 
       {tabs.length > 1 && (
-        <div className="mb-4 grid grid-cols-5 gap-1 rounded-none bg-slate-100 p-1">
+        <div className="mb-4 flex justify-between border-b border-line">
           {tabs.map(({ key, label }) => (
             <button
               key={key}
@@ -429,7 +433,7 @@ function ProductSheet({
                 setAmount('');
                 setNote('');
               }}
-              className={`rounded-none py-2 text-sm font-semibold ${tab === key ? 'bg-white shadow-sm' : 'text-slate-600'}`}
+              className={`-mb-px tab py-2 text-[15px] ${tab === key ? 'tab-on' : ''}`}
             >
               {label}
             </button>
@@ -465,8 +469,8 @@ function ProductSheet({
               <button
                 key={r}
                 onClick={() => setReason(r)}
-                className={`rounded-none py-2 text-sm font-medium ${
-                  reason === r ? 'bg-red-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'
+                className={`rounded-none py-2 text-sm ${
+                  reason === r ? 'border-2 border-red-600 font-semibold text-red-700' : 'border border-line text-slate-600'
                 }`}
               >
                 {MOVE_LABELS[r]}
@@ -503,7 +507,7 @@ function ProductSheet({
           </label>
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="หมายเหตุ เช่น นับประจำเดือน" className="field" />
           {amount !== '' && n >= 0 && (
-            <p className={`text-sm ${n < p.stock_quantity ? 'text-red-600' : 'text-emerald-700'}`}>
+            <p className={`text-sm ${n < p.stock_quantity ? 'text-red-600' : 'text-brand'}`}>
               {n === p.stock_quantity ? 'ตรงกับในระบบ' : `${n < p.stock_quantity ? 'ขาด' : 'เกิน'} ${qty(Math.abs(n - p.stock_quantity))} ${unit}`}
             </p>
           )}
@@ -521,6 +525,12 @@ function ProductSheet({
 
       {tab === 'edit' && (
         <div className="space-y-4">
+          <ImagePicker
+            url={p.image_url}
+            busy={busy}
+            onPick={(file) => run(async () => setProductImage(p.product_id, await shrinkImage(file), p.image_url), 'บันทึกรูปแล้ว')}
+            onRemove={() => run(() => removeProductImage(p.product_id, p.image_url), 'ลบรูปแล้ว')}
+          />
           <ProductForm product={p} categories={categories} onSaved={() => onDone('บันทึกแล้ว')} onError={onError} />
           <button
             disabled={busy}
@@ -529,7 +539,7 @@ function ProductSheet({
                 run(() => archiveProduct(p.product_id), 'ย้ายไปเลิกขายแล้ว');
               }
             }}
-            className="btn w-full border border-red-200 text-red-600"
+            className="w-full py-3 text-center font-semibold text-red-600 disabled:opacity-40"
           >
             เลิกขายสินค้านี้
           </button>
@@ -550,10 +560,10 @@ function ProductHistory({ product: p, onError }: { product: Product; onError: (m
       });
   }, [p.product_id, onError]);
 
-  if (!moves) return <div className="h-40 animate-pulse bg-slate-100" />;
+  if (!moves) return <div className="h-40 animate-pulse bg-slate-50" />;
   if (moves.length === 0) return <p className="py-8 text-center text-sm text-slate-500">ยังไม่มีความเคลื่อนไหว</p>;
   return (
-    <ul className="divide-y divide-slate-100 border border-slate-200">
+    <ul className="rows divide-y divide-line">
       {moves.map((m) => (
         <MoveRow key={m.movement_id} move={m} unit={UNIT_LABELS[p.unit]} />
       ))}
@@ -585,6 +595,7 @@ function ProductForm({
     initial_stock: '',
   });
   const [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState<{ blob: Blob; preview: string } | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF({ ...f, [k]: e.target.value });
 
@@ -596,7 +607,7 @@ function ProductForm({
     e.preventDefault();
     setBusy(true);
     try {
-      await saveProduct({
+      const id = await saveProduct({
         product_id: product?.product_id ?? null,
         name: f.name,
         category: f.category,
@@ -607,6 +618,13 @@ function ProductForm({
         sku: f.sku || null,
         initial_stock: parseFloat(f.initial_stock) || 0,
       });
+      if (photo) {
+        try {
+          await setProductImage(id, photo.blob, null);
+        } catch (err) {
+          onError(`บันทึกสินค้าแล้ว แต่อัปโหลดรูปไม่สำเร็จ: ${errorText(err)}`);
+        }
+      }
       onSaved();
     } catch (err) {
       onError(errorText(err));
@@ -617,6 +635,20 @@ function ProductForm({
 
   return (
     <form onSubmit={submit} className="space-y-3">
+      {!product && (
+        <ImagePicker
+          url={photo?.preview ?? null}
+          onPick={async (file) => {
+            try {
+              const blob = await shrinkImage(file);
+              setPhoto({ blob, preview: URL.createObjectURL(blob) });
+            } catch (err) {
+              onError(errorText(err));
+            }
+          }}
+          onRemove={() => setPhoto(null)}
+        />
+      )}
       <input required value={f.name} onChange={set('name')} placeholder="ชื่อสินค้า" className="field" />
       <div className="grid grid-cols-2 gap-2">
         <input list="categories" value={f.category} onChange={set('category')} placeholder="หมวด เช่น เครื่องดื่ม" className="field" />

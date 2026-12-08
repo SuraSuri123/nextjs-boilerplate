@@ -63,12 +63,12 @@ export default function MovesPage() {
 
   return (
     <>
-      <header className="sticky top-0 z-20 bg-slate-100/95 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-line bg-white/95 backdrop-blur">
         <StockTabs />
-        <div className="space-y-2 px-4 pb-2 pt-3">
+        <div className="space-y-1 px-4 pt-2">
           <div className="flex items-center gap-2">
-            <button onClick={() => setTo(addDays(to, -days))} className="btn-ghost px-2.5 py-2" aria-label="ก่อนหน้า">
-              <ChevronLeft className="h-5 w-5" />
+            <button onClick={() => setTo(addDays(to, -days))} className="icon-btn -ml-2" aria-label="ก่อนหน้า">
+              <ChevronLeft className="h-6 w-6" />
             </button>
             <p className="flex-1 text-center font-semibold">
               {days === 1 ? dayLabel(to) : `${dayLabel(from)} – ${dayLabel(to)}`}
@@ -76,33 +76,29 @@ export default function MovesPage() {
             <button
               disabled={to >= today}
               onClick={() => setTo(addDays(to, days) > today ? today : addDays(to, days))}
-              className="btn-ghost px-2.5 py-2"
+              className="icon-btn -mr-2"
               aria-label="ถัดไป"
             >
-              <ChevronRight className="h-5 w-5" />
+              <ChevronRight className="h-6 w-6" />
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="flex gap-4">
             {RANGES.map((r) => (
               <button
                 key={r.days}
                 onClick={() => setDays(r.days)}
-                className={`rounded-none py-1.5 text-sm font-medium ${
-                  days === r.days ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'
-                }`}
+                className={`tab ${days === r.days ? 'tab-on' : ''}`}
               >
                 {r.label}
               </button>
             ))}
           </div>
-          <div className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none]">
+          <div className="-mx-4 flex gap-4 overflow-x-auto px-4 [scrollbar-width:none]">
             {KINDS.map((k) => (
               <button
                 key={k.key}
                 onClick={() => setKind(k.key)}
-                className={`shrink-0 rounded-none px-3 py-1.5 text-sm font-medium ${
-                  kind === k.key ? 'bg-emerald-700 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'
-                }`}
+                className={`tab ${kind === k.key ? 'tab-on' : ''}`}
               >
                 {k.label}
               </button>
@@ -111,13 +107,13 @@ export default function MovesPage() {
         </div>
       </header>
 
-      <main className="px-4 pb-4 pt-1">
+      <main className="px-4 pb-4">
         {moves && moves.length > 0 && (
-          <p className="mb-2 text-sm text-slate-500">
+          <p className="py-2 text-sm text-slate-500">
             {moves.length} รายการ
             {totals.in > 0 && (
               <>
-                {' · '}รับเข้ามูลค่า <span className="font-semibold text-slate-900">{baht(totals.in)}</span>
+                {' · '}รับเข้ามูลค่า <span className="font-semibold text-ink">{baht(totals.in)}</span>
               </>
             )}
             {totals.out > 0 && (
@@ -128,11 +124,11 @@ export default function MovesPage() {
           </p>
         )}
         {moves === null ? (
-          <div className="card h-64 animate-pulse" />
+          <div className="h-64 animate-pulse bg-slate-50" />
         ) : moves.length === 0 ? (
           <p className="py-12 text-center text-slate-500">ไม่มีความเคลื่อนไหวในช่วงนี้</p>
         ) : (
-          <ul className="card divide-y divide-slate-100 overflow-hidden">
+          <ul className="rows -mx-4 divide-y divide-line">
             {moves.map((m) => (
               <MoveRow
                 key={m.movement_id}

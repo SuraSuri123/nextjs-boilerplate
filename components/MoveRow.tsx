@@ -4,7 +4,7 @@ import type { StockMove } from '@/types/database';
 /** One line of the stock ledger: what happened, how much, and what was left. */
 export default function MoveRow({ move: m, unit, name }: { move: StockMove; unit: string; name?: string }) {
   return (
-    <li className="flex items-center gap-3 px-3 py-2.5">
+    <li className="flex items-center gap-3 px-4 py-2.5">
       <div className="min-w-0 flex-1">
         {name && <p className="truncate font-medium">{name}</p>}
         <p className="truncate text-sm">
@@ -15,7 +15,7 @@ export default function MoveRow({ move: m, unit, name }: { move: StockMove; unit
         <p className="text-xs text-slate-400">{dateTimeLabel(m.created_at)}</p>
       </div>
       <div className="text-right tabular-nums">
-        <p className={`font-semibold ${m.change < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+        <p className={`font-semibold ${m.change < 0 ? 'text-red-600' : 'text-brand'}`}>
           {m.change > 0 ? '+' : ''}
           {qty(m.change)}
         </p>

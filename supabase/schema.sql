@@ -492,6 +492,92 @@ language sql stable security definer set search_path = public as $$
   order by p.category, p.name;
 $$;
 
+-- =====================================================================
+-- v4: product images
+-- Photos live in Supabase Storage (public bucket "product-images"), already
+-- shrunk on the phone to about 480px WebP/JPEG (~20-40 KB). The table keeps
+-- only the public URL. Safe to re-run.
+-- =====================================================================
+alter table products add column if not exists image_url text;
+
+create or replace function set_product_image(p_product_id bigint, p_image_url text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update products set image_url = nullif(trim(p_image_url), ''), updated_at = now()
+  where product_id = p_product_id;
+  if not found then
+    raise exception 'ไม่พบสินค้า';
+  end if;
+end $$;
+
+-- Storage bucket and its rules (skipped on a plain PostgreSQL without Supabase Storage).
+do $$
+begin
+  if exists (select 1 from pg_namespace where nspname = 'storage') then
+    insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('product-images', 'product-images', true, 300000, array['image/webp', 'image/jpeg'])
+    on conflict (id) do update set
+      public = true,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+    -- No login: the public key may add and remove photos, only in this bucket.
+    -- Anyone can view them (public bucket), so do not upload private pictures.
+    execute 'drop policy if exists product_images_insert on storage.objects';
+    execute 'drop policy if exists product_images_delete on storage.objects';
+    execute 'drop policy if exists product_images_select on storage.objects';
+    execute $p$create policy product_images_insert on storage.objects for insert to anon, authenticated
+             with check (bucket_id = 'product-images')$p$;
+    execute $p$create policy product_images_delete on storage.objects for delete to anon, authenticated
+             using (bucket_id = 'product-images')$p$;
+    execute $p$create policy product_images_select on storage.objects for select to anon, authenticated
+             using (bucket_id = 'product-images')$p$;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- product_sales: what each product sold between two Thai dates (inclusive),
+-- completed sales only. A bill discount is shared over its lines by line
+-- value, so the totals here add up to income_summary.
+-- ---------------------------------------------------------------------
+create or replace function product_sales(p_from date, p_to date)
+returns table (
+  product_id bigint,
+  name       text,
+  category   text,
+  unit       text,
+  quantity   numeric,
+  bills      integer,
+  revenue    numeric,
+  cost       numeric,
+  profit     numeric
+)
+language sql stable security definer set search_path = public as $$
+  with lines as (
+    select si.product_id, si.product_name, si.unit, si.quantity, s.sale_id,
+           case when s.subtotal > 0 then si.subtotal * s.total_amount / s.subtotal else 0 end as revenue,
+           si.unit_cost * si.quantity as cost
+    from sale_items si
+    join sales s on s.sale_id = si.sale_id
+    where s.status = 'completed'
+      and s.sale_date >= (p_from::timestamp at time zone 'Asia/Bangkok')
+      and s.sale_date <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
+  )
+  select l.product_id,
+         coalesce(max(p.name), max(l.product_name)),
+         coalesce(max(p.category), ''),
+         max(l.unit),
+         sum(l.quantity),
+         count(distinct l.sale_id)::integer,
+         round(sum(l.revenue), 2),
+         round(sum(l.cost), 2),
+         round(sum(l.revenue), 2) - round(sum(l.cost), 2)
+  from lines l
+  left join products p on p.product_id = l.product_id
+  group by l.product_id
+  order by 7 desc;
+$$;
+
 -- Only the functions above may change data.
 grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric) to anon, authenticated;
 grant execute on function archive_product(bigint) to anon, authenticated;
@@ -505,3 +591,5 @@ grant execute on function rename_category(text, text) to anon, authenticated;
 grant execute on function remove_stock(bigint, numeric, text, text) to anon, authenticated;
 grant execute on function receive_stock_batch(jsonb, text) to anon, authenticated;
 grant execute on function stock_report(date, date) to anon, authenticated;
+grant execute on function set_product_image(bigint, text) to anon, authenticated;
+grant execute on function product_sales(date, date) to anon, authenticated;

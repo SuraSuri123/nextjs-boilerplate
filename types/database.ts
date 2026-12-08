@@ -15,6 +15,7 @@ export interface Product {
   cost_price: number;
   stock_quantity: number;
   low_stock_at: number;
+  image_url: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -109,4 +110,16 @@ export interface StockReportRow {
   removed_value: number;
   adjusted: number;
   closing: number;
+}
+
+export interface ProductSalesRow {
+  product_id: number;
+  name: string;
+  category: string;
+  unit: ProductUnit;
+  quantity: number;
+  bills: number;
+  revenue: number; // after each bill's discount, shared by line value
+  cost: number;
+  profit: number;
 }

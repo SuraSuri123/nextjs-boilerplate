@@ -17,8 +17,8 @@ export function useToast() {
     <div
       role="status"
       onClick={() => setMsg(null)}
-      className={`fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-md rounded-none px-4 py-3 text-center text-sm font-medium text-white shadow-lg ${
-        msg.kind === 'error' ? 'bg-red-600' : 'bg-slate-900'
+      className={`fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-md rounded-none px-4 py-3 text-center text-sm font-medium text-white ${
+        msg.kind === 'error' ? 'bg-red-600' : 'bg-ink'
       }`}
     >
       {msg.text}

@@ -8,6 +8,7 @@ import type {
   PaymentMethod,
   Product,
   ProductInput,
+  ProductSalesRow,
   ReceiveLine,
   RemoveReason,
   Sale,
@@ -24,6 +25,8 @@ async function unwrap<T>(p: PromiseLike<{ data: T | null; error: { message: stri
   if (error) throw new Error(error.message);
   return data as T;
 }
+
+const BUCKET = 'product-images';
 
 const num = <T extends object>(row: T, keys: (keyof T)[]) => {
   for (const k of keys) (row as Record<keyof T, unknown>)[k] = Number(row[k]);
@@ -203,4 +206,41 @@ export async function stockReport(from: string, to: string): Promise<StockReport
   return rows.map((r) =>
     num(r, ['cost_price', 'opening', 'received', 'received_value', 'sold', 'removed', 'removed_value', 'adjusted', 'closing'])
   );
+}
+
+// ---------------------------------------------------------------------
+// Product images (v4): Supabase Storage, public bucket "product-images"
+// ---------------------------------------------------------------------
+
+/** Storage path of a photo URL from our bucket, or null for any other URL. */
+function imagePath(url: string | null): string | null {
+  const mark = `/storage/v1/object/public/${BUCKET}/`;
+  const i = url ? url.indexOf(mark) : -1;
+  return url && i >= 0 ? decodeURIComponent(url.slice(i + mark.length)) : null;
+}
+
+/** Upload an already shrunk photo, point the product at it, remove the old one. */
+export async function setProductImage(productId: number, image: Blob, oldUrl: string | null): Promise<string> {
+  const ext = image.type === 'image/webp' ? 'webp' : 'jpg';
+  const path = `p${productId}/${Date.now()}.${ext}`;
+  const store = db().storage.from(BUCKET);
+  const { error } = await store.upload(path, image, { contentType: image.type, cacheControl: '31536000' });
+  if (error) throw new Error(error.message);
+  const url = store.getPublicUrl(path).data.publicUrl;
+  await unwrap(db().rpc('set_product_image', { p_product_id: productId, p_image_url: url }));
+  const old = imagePath(oldUrl);
+  if (old) await store.remove([old]); // best effort: a leftover file only costs space
+  return url;
+}
+
+export async function removeProductImage(productId: number, oldUrl: string | null): Promise<void> {
+  await unwrap(db().rpc('set_product_image', { p_product_id: productId, p_image_url: null }));
+  const old = imagePath(oldUrl);
+  if (old) await db().storage.from(BUCKET).remove([old]);
+}
+
+/** Sales, cost and profit per product between two Thai dates (inclusive). */
+export async function productSales(from: string, to: string): Promise<ProductSalesRow[]> {
+  const rows = await unwrap<ProductSalesRow[]>(db().rpc('product_sales', { p_from: from, p_to: to }));
+  return rows.map((r) => num(r, ['quantity', 'bills', 'revenue', 'cost', 'profit']));
 }

@@ -27,7 +27,7 @@ export default function Sheet({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 sm:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 sm:items-center" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -37,13 +37,13 @@ export default function Sheet({
       >
         <div className="flex items-center justify-between px-5 pb-2 pt-4">
           <h2 className="text-lg font-bold">{title}</h2>
-          <button onClick={onClose} aria-label="ปิด" className="-mr-2 rounded-none p-2 text-slate-500 active:bg-slate-100">
+          <button onClick={onClose} aria-label="ปิด" className="icon-btn -mr-2 text-slate-500">
             <X className="h-6 w-6" />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-4">{children}</div>
         {footer && (
-          <div className="border-t border-slate-200 px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">{footer}</div>
+          <div className="border-t border-line px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">{footer}</div>
         )}
       </div>
     </div>
