@@ -90,7 +90,7 @@ export default function BatchReceive({
           className="field pl-10"
         />
         {matches.length > 0 && (
-          <ul className="absolute inset-x-0 top-full z-10 divide-y divide-slate-100 border border-slate-300 bg-white shadow-lg">
+          <ul className="absolute inset-x-0 top-full z-10 divide-y divide-line border border-ink bg-white">
             {matches.map((p) => (
               <li key={p.product_id}>
                 <button
@@ -98,7 +98,7 @@ export default function BatchReceive({
                     setLines((ls) => [...ls, { product_id: p.product_id, quantity: '', cost: '' }]);
                     setSearch('');
                   }}
-                  className="flex w-full justify-between px-3 py-2.5 text-left active:bg-slate-50"
+                  className="flex w-full justify-between px-3 py-2.5 text-left active:bg-brand-soft"
                 >
                   <span className="truncate">{p.name}</span>
                   <span className="text-sm text-slate-500">
@@ -114,13 +114,13 @@ export default function BatchReceive({
       {lines.length === 0 ? (
         <p className="py-8 text-center text-sm text-slate-500">ค้นหาสินค้าด้านบนเพื่อเพิ่มลงรายการ</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="rows -mx-5 divide-y divide-line">
           {lines.map((l, i) => {
             const p = byId.get(l.product_id);
             if (!p) return null;
             const unit = UNIT_LABELS[p.unit];
             return (
-              <li key={l.product_id} className="border border-slate-200 p-3">
+              <li key={l.product_id} className="px-5 py-3">
                 <div className="mb-2 flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate font-medium">{p.name}</p>
@@ -131,7 +131,7 @@ export default function BatchReceive({
                   <button
                     onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
                     aria-label={`ลบ ${p.name}`}
-                    className="-m-1 p-1 text-slate-400 active:text-red-600"
+                    className="icon-btn -m-2 text-slate-400 active:text-red-600"
                   >
                     <Trash2 className="h-5 w-5" />
                   </button>

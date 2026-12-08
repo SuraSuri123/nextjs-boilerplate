@@ -492,6 +492,49 @@ language sql stable security definer set search_path = public as $$
   order by p.category, p.name;
 $$;
 
+-- =====================================================================
+-- v4: product images
+-- Photos live in Supabase Storage (public bucket "product-images"), already
+-- shrunk on the phone to about 480px WebP/JPEG (~20-40 KB). The table keeps
+-- only the public URL. Safe to re-run.
+-- =====================================================================
+alter table products add column if not exists image_url text;
+
+create or replace function set_product_image(p_product_id bigint, p_image_url text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update products set image_url = nullif(trim(p_image_url), ''), updated_at = now()
+  where product_id = p_product_id;
+  if not found then
+    raise exception 'ไม่พบสินค้า';
+  end if;
+end $$;
+
+-- Storage bucket and its rules (skipped on a plain PostgreSQL without Supabase Storage).
+do $$
+begin
+  if exists (select 1 from pg_namespace where nspname = 'storage') then
+    insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('product-images', 'product-images', true, 300000, array['image/webp', 'image/jpeg'])
+    on conflict (id) do update set
+      public = true,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+    -- No login: the public key may add and remove photos, only in this bucket.
+    -- Anyone can view them (public bucket), so do not upload private pictures.
+    execute 'drop policy if exists product_images_insert on storage.objects';
+    execute 'drop policy if exists product_images_delete on storage.objects';
+    execute 'drop policy if exists product_images_select on storage.objects';
+    execute $p$create policy product_images_insert on storage.objects for insert to anon, authenticated
+             with check (bucket_id = 'product-images')$p$;
+    execute $p$create policy product_images_delete on storage.objects for delete to anon, authenticated
+             using (bucket_id = 'product-images')$p$;
+    execute $p$create policy product_images_select on storage.objects for select to anon, authenticated
+             using (bucket_id = 'product-images')$p$;
+  end if;
+end $$;
+
 -- Only the functions above may change data.
 grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric) to anon, authenticated;
 grant execute on function archive_product(bigint) to anon, authenticated;
@@ -505,3 +548,4 @@ grant execute on function rename_category(text, text) to anon, authenticated;
 grant execute on function remove_stock(bigint, numeric, text, text) to anon, authenticated;
 grant execute on function receive_stock_batch(jsonb, text) to anon, authenticated;
 grant execute on function stock_report(date, date) to anon, authenticated;
+grant execute on function set_product_image(bigint, text) to anon, authenticated;

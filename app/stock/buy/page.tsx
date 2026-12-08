@@ -77,25 +77,25 @@ export default function BuyPage() {
 
   return (
     <>
-      <header className="sticky top-0 z-20 bg-slate-100/95 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-line bg-white/95 backdrop-blur">
         <StockTabs badge={list.length} />
       </header>
-      <main className="px-4 pb-40 pt-3">
-        <p className="mb-2 text-sm text-slate-500">
+      <main className="px-4 pb-40">
+        <p className="py-3 text-sm text-slate-500">
           สินค้าที่หมดหรือเหลือถึงจุดเตือน แนะนำให้ซื้อพอถึง 2 เท่าของจุดเตือน แก้จำนวนได้
         </p>
         {loading ? (
-          <div className="card h-64 animate-pulse" />
+          <div className="h-64 animate-pulse bg-slate-50" />
         ) : list.length === 0 ? (
           <p className="py-12 text-center text-slate-500">สต็อกพอทุกรายการ ยังไม่ต้องซื้อเพิ่ม</p>
         ) : (
-          <ul className="card divide-y divide-slate-100 overflow-hidden">
+          <ul className="rows -mx-4 divide-y divide-line">
             {list.map((p, i) => {
               const off = skip.has(p.product_id);
               return (
                 <li key={p.product_id}>
                   {(i === 0 || list[i - 1].category !== p.category) && (
-                    <p className="bg-slate-50 px-4 py-1 text-xs font-semibold text-slate-500">{p.category}</p>
+                    <p className="group-label">{p.category}</p>
                   )}
                   <div className={`flex items-center gap-3 px-4 py-2.5 ${off ? 'opacity-40' : ''}`}>
                     <button
@@ -108,14 +108,12 @@ export default function BuyPage() {
                         })
                       }
                       aria-label={off ? `เลือก ${p.name}` : `ไม่ซื้อ ${p.name}`}
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-none border ${
-                        off ? 'border-slate-300 bg-white' : 'border-emerald-700 bg-emerald-700 text-white'
-                      }`}
+                      className={`icon-btn -ml-2 ${off ? 'text-slate-300' : 'text-brand'}`}
                     >
-                      {!off && <Check className="h-4 w-4" />}
+                      <Check className="h-6 w-6" strokeWidth={off ? 1.5 : 2.75} />
                     </button>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{p.name}</p>
+                      <p className={`truncate font-medium ${off ? 'line-through' : ''}`}>{p.name}</p>
                       <p className={`text-sm ${isOut(p) ? 'text-red-600' : 'text-amber-600'}`}>
                         {isOut(p) ? 'หมดแล้ว' : `เหลือ ${qty(p.stock_quantity)}`} · เตือนที่ {qty(p.low_stock_at)}
                       </p>
@@ -140,10 +138,10 @@ export default function BuyPage() {
       </main>
 
       {list.length > 0 && (
-        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-slate-200 bg-white">
+        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-line bg-white">
           <div className="mx-auto max-w-xl space-y-2 px-4 py-3">
             <p className="text-sm text-slate-600">
-              {chosen.length} รายการ · ทุนโดยประมาณ <span className="font-semibold text-slate-900">{baht(cost)}</span>
+              {chosen.length} รายการ · ทุนโดยประมาณ <span className="font-semibold text-ink">{baht(cost)}</span>
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button disabled={chosen.length === 0} onClick={share} className="btn-ghost">

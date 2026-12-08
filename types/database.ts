@@ -15,6 +15,7 @@ export interface Product {
   cost_price: number;
   stock_quantity: number;
   low_stock_at: number;
+  image_url: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
