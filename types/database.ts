@@ -1,73 +1,112 @@
-export type ProductCategory = 'Produce' | 'Dairy' | 'Bakery' | 'Meat' | 'Pantry';
-export type ProductUnit = 'kg' | 'item' | 'pack';
-export type PaymentMethod = 'Credit Card' | 'Cash' | 'Mobile Pay';
-export type SaleStatus = 'completed' | 'pending' | 'refunded';
+// Shapes of the rows and function results in supabase/schema.sql.
+// Keep this file in step with the schema: a Rust API or Flutter app can mirror it.
+
+export type ProductUnit = 'item' | 'kg' | 'pack';
+export type PaymentMethod = 'cash' | 'transfer';
+export type SaleStatus = 'completed' | 'voided';
 
 export interface Product {
   product_id: number;
-  sku: string;
+  sku: string | null;
   name: string;
-  category: ProductCategory;
+  category: string;
   unit: ProductUnit;
   price: number;
   cost_price: number;
   stock_quantity: number;
-  is_organic: boolean;
-  image_url: string | null;
+  low_stock_at: number;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
-}
-
-export interface Sale {
-  sale_id: number;
-  transaction_code: string;
-  customer_id: number | null;
-  total_amount: number;
-  tax_amount: number;
-  discount_amount: number;
-  payment_method: PaymentMethod;
-  status: SaleStatus;
-  sale_date: string;
 }
 
 export interface SaleItem {
   sale_item_id: number;
   sale_id: number;
   product_id: number;
-  quantity: number;
-  unit_price: number;
-  subtotal: number;
-  products?: Pick<Product, 'name' | 'sku' | 'unit' | 'cost_price'> | null;
-}
-
-export interface SaleWithItems extends Sale {
-  sale_items: SaleItem[];
-}
-
-export interface CartItem {
-  product: Product;
-  quantity: number;
-}
-
-export interface ReceiptItem {
-  product_id: number;
-  sku: string;
-  name: string;
+  product_name: string;
   unit: ProductUnit;
   quantity: number;
   unit_price: number;
+  unit_cost: number;
   subtotal: number;
 }
 
-export interface CheckoutReceipt {
+export interface Sale {
   sale_id: number;
-  transaction_code: string;
   sale_date: string;
   payment_method: PaymentMethod;
-  status: SaleStatus;
   subtotal: number;
   discount_amount: number;
-  tax_amount: number;
   total_amount: number;
-  items: ReceiptItem[];
+  cost_amount: number;
+  status: SaleStatus;
+  voided_at: string | null;
+  sale_items: SaleItem[];
+}
+
+export interface SummaryRow {
+  period: string; // YYYY-MM-DD (first day of month when grouped by month)
+  bills: number;
+  revenue: number;
+  cost: number;
+  profit: number;
+  cash: number;
+  transfer: number;
+}
+
+export interface CartLine {
+  product_id: number;
+  quantity: number;
+}
+
+export interface ProductInput {
+  product_id: number | null;
+  name: string;
+  category: string;
+  unit: ProductUnit;
+  price: number;
+  cost_price: number;
+  low_stock_at: number;
+  sku: string | null;
+  initial_stock: number;
+}
+
+export type MoveReason = 'sale' | 'void' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
+export type RemoveReason = 'waste' | 'use' | 'lost' | 'return';
+
+export interface StockMove {
+  movement_id: number;
+  product_id: number;
+  change: number;
+  reason: MoveReason;
+  sale_id: number | null;
+  note: string | null;
+  balance: number | null; // stock right after the change (null for rows made before v3)
+  unit_cost: number | null;
+  created_at: string;
+  products?: { name: string; unit: ProductUnit } | null;
+}
+
+export interface ReceiveLine {
+  product_id: number;
+  quantity: number;
+  unit_cost?: number | null;
+}
+
+export interface StockReportRow {
+  product_id: number;
+  name: string;
+  category: string;
+  unit: ProductUnit;
+  is_active: boolean;
+  cost_price: number;
+  opening: number;
+  received: number;
+  received_value: number;
+  sold: number;
+  removed: number;
+  removed_value: number;
+  adjusted: number;
+  closing: number;
 }
