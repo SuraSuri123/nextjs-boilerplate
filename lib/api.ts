@@ -8,6 +8,7 @@ import type {
   PaymentMethod,
   Product,
   ProductInput,
+  ProductSalesRow,
   ReceiveLine,
   RemoveReason,
   Sale,
@@ -236,4 +237,10 @@ export async function removeProductImage(productId: number, oldUrl: string | nul
   await unwrap(db().rpc('set_product_image', { p_product_id: productId, p_image_url: null }));
   const old = imagePath(oldUrl);
   if (old) await db().storage.from(BUCKET).remove([old]);
+}
+
+/** Sales, cost and profit per product between two Thai dates (inclusive). */
+export async function productSales(from: string, to: string): Promise<ProductSalesRow[]> {
+  const rows = await unwrap<ProductSalesRow[]>(db().rpc('product_sales', { p_from: from, p_to: to }));
+  return rows.map((r) => num(r, ['quantity', 'bills', 'revenue', 'cost', 'profit']));
 }

@@ -535,6 +535,49 @@ begin
   end if;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- product_sales: what each product sold between two Thai dates (inclusive),
+-- completed sales only. A bill discount is shared over its lines by line
+-- value, so the totals here add up to income_summary.
+-- ---------------------------------------------------------------------
+create or replace function product_sales(p_from date, p_to date)
+returns table (
+  product_id bigint,
+  name       text,
+  category   text,
+  unit       text,
+  quantity   numeric,
+  bills      integer,
+  revenue    numeric,
+  cost       numeric,
+  profit     numeric
+)
+language sql stable security definer set search_path = public as $$
+  with lines as (
+    select si.product_id, si.product_name, si.unit, si.quantity, s.sale_id,
+           case when s.subtotal > 0 then si.subtotal * s.total_amount / s.subtotal else 0 end as revenue,
+           si.unit_cost * si.quantity as cost
+    from sale_items si
+    join sales s on s.sale_id = si.sale_id
+    where s.status = 'completed'
+      and s.sale_date >= (p_from::timestamp at time zone 'Asia/Bangkok')
+      and s.sale_date <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
+  )
+  select l.product_id,
+         coalesce(max(p.name), max(l.product_name)),
+         coalesce(max(p.category), ''),
+         max(l.unit),
+         sum(l.quantity),
+         count(distinct l.sale_id)::integer,
+         round(sum(l.revenue), 2),
+         round(sum(l.cost), 2),
+         round(sum(l.revenue), 2) - round(sum(l.cost), 2)
+  from lines l
+  left join products p on p.product_id = l.product_id
+  group by l.product_id
+  order by 7 desc;
+$$;
+
 -- Only the functions above may change data.
 grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric) to anon, authenticated;
 grant execute on function archive_product(bigint) to anon, authenticated;
@@ -549,3 +592,4 @@ grant execute on function remove_stock(bigint, numeric, text, text) to anon, aut
 grant execute on function receive_stock_batch(jsonb, text) to anon, authenticated;
 grant execute on function stock_report(date, date) to anon, authenticated;
 grant execute on function set_product_image(bigint, text) to anon, authenticated;
+grant execute on function product_sales(date, date) to anon, authenticated;

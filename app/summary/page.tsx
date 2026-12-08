@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import ProductSales from '@/components/ProductSales';
 import { useToast } from '@/components/Toast';
 import { incomeSummary, salesOfDay, voidSale } from '@/lib/api';
 import {
@@ -20,7 +21,12 @@ import {
 } from '@/lib/format';
 import type { Sale, SummaryRow } from '@/types/database';
 
-type Mode = 'day' | 'month';
+type Mode = 'day' | 'month' | 'product';
+const MODES: { key: Mode; label: string }[] = [
+  { key: 'day', label: 'รายวัน' },
+  { key: 'month', label: 'รายเดือน' },
+  { key: 'product', label: 'รายสินค้า' },
+];
 
 const EMPTY: SummaryRow = { period: '', bills: 0, revenue: 0, cost: 0, profit: 0, cash: 0, transfer: 0 };
 
@@ -42,12 +48,14 @@ export default function SummaryPage() {
   const [mode, setMode] = useState<Mode>('day');
   const [day, setDay] = useState(todayTH);
   const [month, setMonth] = useState(() => todayTH().slice(0, 7));
+  const [range, setRange] = useState<'day' | 'month'>('month');
+  const byDay = mode === 'day' || (mode === 'product' && range === 'day');
 
   return (
     <>
       <header className="sticky top-0 z-20 border-b border-line bg-white/95 px-4 backdrop-blur">
-        <div className="grid grid-cols-2 border-b border-line">
-          {(['day', 'month'] as const).map((m) => (
+        <div className="grid grid-cols-3 border-b border-line">
+          {MODES.map(({ key: m, label }) => (
             <button
               key={m}
               onClick={() => setMode(m)}
@@ -55,11 +63,20 @@ export default function SummaryPage() {
                 mode === m ? 'border-ink text-ink' : 'border-transparent text-slate-500'
               }`}
             >
-              {m === 'day' ? 'รายวัน' : 'รายเดือน'}
+              {label}
             </button>
           ))}
         </div>
-        {mode === 'day' ? (
+        {mode === 'product' && (
+          <div className="flex gap-4 pt-1">
+            {(['month', 'day'] as const).map((r) => (
+              <button key={r} onClick={() => setRange(r)} className={`tab ${range === r ? 'tab-on' : ''}`}>
+                {r === 'month' ? 'ทั้งเดือน' : 'วันเดียว'}
+              </button>
+            ))}
+          </div>
+        )}
+        {byDay ? (
           <Stepper
             label={day === todayTH() ? `วันนี้ · ${dayLabel(day)}` : dayLabel(day)}
             onPrev={() => setDay(addDays(day, -1))}
@@ -76,7 +93,9 @@ export default function SummaryPage() {
         )}
       </header>
       <main className="px-4 pb-4">
-        {mode === 'day' ? (
+        {mode === 'product' ? (
+          byDay ? <ProductSales from={day} to={day} /> : <ProductSales from={`${month}-01`} to={monthEnd(month)} />
+        ) : mode === 'day' ? (
           <DayView key={day} day={day} />
         ) : (
           <MonthView

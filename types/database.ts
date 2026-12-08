@@ -111,3 +111,15 @@ export interface StockReportRow {
   adjusted: number;
   closing: number;
 }
+
+export interface ProductSalesRow {
+  product_id: number;
+  name: string;
+  category: string;
+  unit: ProductUnit;
+  quantity: number;
+  bills: number;
+  revenue: number; // after each bill's discount, shared by line value
+  cost: number;
+  profit: number;
+}
