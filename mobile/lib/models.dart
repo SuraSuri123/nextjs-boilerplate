@@ -1,0 +1,221 @@
+// Shapes of the rows and function results in supabase/schema.sql.
+// Mirrors types/database.ts of the website.
+
+double n(Object? v) => v == null ? 0 : (v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0);
+double? nOrNull(Object? v) => v == null ? null : n(v);
+int i(Object? v) => v is int ? v : n(v).round();
+
+const unitLabels = {'item': 'ชิ้น', 'kg': 'กก.', 'pack': 'แพ็ก'};
+String unitLabel(String u) => unitLabels[u] ?? u;
+
+const paymentLabels = {'cash': 'เงินสด', 'transfer': 'โอน/สแกน'};
+
+const moveLabels = {
+  'sale': 'ขาย',
+  'void': 'ยกเลิกบิล',
+  'receive': 'รับเข้า',
+  'adjust': 'ปรับยอดนับ',
+  'create': 'ยอดตั้งต้น',
+  'waste': 'เสีย/หมดอายุ',
+  'use': 'ใช้เอง',
+  'lost': 'สูญหาย',
+  'return': 'คืนผู้ขาย',
+};
+const removeReasons = ['waste', 'use', 'lost', 'return'];
+
+class Product {
+  final int id;
+  final String? sku;
+  final String name;
+  final String category;
+  final String unit;
+  final double price;
+  final double costPrice;
+  final double stock;
+  final double lowAt;
+  final String? imageUrl;
+  final bool isActive;
+
+  const Product({
+    required this.id,
+    this.sku,
+    required this.name,
+    required this.category,
+    required this.unit,
+    required this.price,
+    required this.costPrice,
+    required this.stock,
+    required this.lowAt,
+    this.imageUrl,
+    this.isActive = true,
+  });
+
+  factory Product.fromJson(Map<String, dynamic> j) => Product(
+    id: i(j['product_id']),
+    sku: j['sku'] as String?,
+    name: j['name'] as String? ?? '',
+    category: j['category'] as String? ?? '',
+    unit: j['unit'] as String? ?? 'item',
+    price: n(j['price']),
+    costPrice: n(j['cost_price']),
+    stock: n(j['stock_quantity']),
+    lowAt: n(j['low_stock_at']),
+    imageUrl: j['image_url'] as String?,
+    isActive: j['is_active'] as bool? ?? true,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'product_id': id,
+    'sku': sku,
+    'name': name,
+    'category': category,
+    'unit': unit,
+    'price': price,
+    'cost_price': costPrice,
+    'stock_quantity': stock,
+    'low_stock_at': lowAt,
+    'image_url': imageUrl,
+    'is_active': isActive,
+  };
+
+  bool get isKg => unit == 'kg';
+  bool get isOut => stock <= 0;
+  bool get isLow => !isOut && stock <= lowAt;
+  String get unitText => unitLabel(unit);
+}
+
+class SaleItem {
+  final int id;
+  final String productName;
+  final String unit;
+  final double quantity;
+  final double subtotal;
+  SaleItem.fromJson(Map<String, dynamic> j)
+    : id = i(j['sale_item_id']),
+      productName = j['product_name'] as String? ?? '',
+      unit = j['unit'] as String? ?? 'item',
+      quantity = n(j['quantity']),
+      subtotal = n(j['subtotal']);
+}
+
+class Sale {
+  final int id;
+  final String date;
+  final String payment;
+  final double discount;
+  final double total;
+  final String status;
+  final List<SaleItem> items;
+  Sale.fromJson(Map<String, dynamic> j)
+    : id = i(j['sale_id']),
+      date = j['sale_date'] as String,
+      payment = j['payment_method'] as String? ?? 'cash',
+      discount = n(j['discount_amount']),
+      total = n(j['total_amount']),
+      status = j['status'] as String? ?? 'completed',
+      items = ((j['sale_items'] as List?) ?? []).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList()
+        ..sort((a, b) => a.id.compareTo(b.id));
+  bool get voided => status == 'voided';
+}
+
+class SummaryRow {
+  final String period;
+  final int bills;
+  final double revenue, cost, profit, cash, transfer;
+  const SummaryRow({
+    this.period = '',
+    this.bills = 0,
+    this.revenue = 0,
+    this.cost = 0,
+    this.profit = 0,
+    this.cash = 0,
+    this.transfer = 0,
+  });
+  SummaryRow.fromJson(Map<String, dynamic> j)
+    : period = (j['period'] as String).substring(0, 10),
+      bills = i(j['bills']),
+      revenue = n(j['revenue']),
+      cost = n(j['cost']),
+      profit = n(j['profit']),
+      cash = n(j['cash']),
+      transfer = n(j['transfer']);
+
+  SummaryRow operator +(SummaryRow o) => SummaryRow(
+    period: period,
+    bills: bills + o.bills,
+    revenue: revenue + o.revenue,
+    cost: cost + o.cost,
+    profit: profit + o.profit,
+    cash: cash + o.cash,
+    transfer: transfer + o.transfer,
+  );
+
+  static SummaryRow sum(Iterable<SummaryRow> rows) => rows.fold(const SummaryRow(), (a, b) => a + b);
+}
+
+class StockMove {
+  final int id;
+  final int productId;
+  final double change;
+  final String reason;
+  final int? saleId;
+  final String? note;
+  final double? balance;
+  final double? unitCost;
+  final String createdAt;
+  final String? productName;
+  final String? productUnit;
+  StockMove.fromJson(Map<String, dynamic> j)
+    : id = i(j['movement_id']),
+      productId = i(j['product_id']),
+      change = n(j['change']),
+      reason = j['reason'] as String? ?? '',
+      saleId = j['sale_id'] == null ? null : i(j['sale_id']),
+      note = j['note'] as String?,
+      balance = nOrNull(j['balance']),
+      unitCost = nOrNull(j['unit_cost']),
+      createdAt = j['created_at'] as String,
+      productName = (j['products'] as Map<String, dynamic>?)?['name'] as String?,
+      productUnit = (j['products'] as Map<String, dynamic>?)?['unit'] as String?;
+}
+
+class StockReportRow {
+  final int productId;
+  final String name, category, unit;
+  final bool isActive;
+  final double costPrice, opening, received, receivedValue, sold, removed, removedValue, adjusted, closing;
+  StockReportRow.fromJson(Map<String, dynamic> j)
+    : productId = i(j['product_id']),
+      name = j['name'] as String? ?? '',
+      category = j['category'] as String? ?? '',
+      unit = j['unit'] as String? ?? 'item',
+      isActive = j['is_active'] as bool? ?? true,
+      costPrice = n(j['cost_price']),
+      opening = n(j['opening']),
+      received = n(j['received']),
+      receivedValue = n(j['received_value']),
+      sold = n(j['sold']),
+      removed = n(j['removed']),
+      removedValue = n(j['removed_value']),
+      adjusted = n(j['adjusted']),
+      closing = n(j['closing']);
+  bool get moved => received != 0 || sold != 0 || removed != 0 || adjusted != 0;
+}
+
+class ProductSalesRow {
+  final int productId;
+  final String name, category, unit;
+  final double quantity, revenue, cost, profit;
+  final int bills;
+  ProductSalesRow.fromJson(Map<String, dynamic> j)
+    : productId = i(j['product_id']),
+      name = j['name'] as String? ?? '',
+      category = j['category'] as String? ?? '',
+      unit = j['unit'] as String? ?? 'item',
+      quantity = n(j['quantity']),
+      bills = i(j['bills']),
+      revenue = n(j['revenue']),
+      cost = n(j['cost']),
+      profit = n(j['profit']);
+  int get margin => revenue > 0 ? (profit / revenue * 100).round() : 0;
+}
