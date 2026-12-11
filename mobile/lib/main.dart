@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 
 import 'api.dart';
+import 'outbox.dart';
+import 'shift.dart';
 import 'screens/login.dart';
 import 'screens/sell.dart';
 import 'screens/stock.dart';
@@ -110,10 +112,15 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     store.init();
+    Outbox.instance.onSent = store.refresh;
+    Outbox.instance.open(me!.userId);
+    ShiftStore.instance.open(me!.userId);
   }
 
   @override
   void dispose() {
+    Outbox.instance.close();
+    ShiftStore.instance.close();
     store.dispose();
     super.dispose();
   }
@@ -176,13 +183,18 @@ class _ShellState extends State<Shell> {
               '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
               style: const TextStyle(color: muted),
             ),
-            footer: OutlinedButton(
-              onPressed: () async {
-                Navigator.pop(c);
-                await signOut();
-              },
-              child: const Text('ออกจากระบบ'),
-            ),
+            footer: Outbox.instance.pending.isNotEmpty
+                ? const Text(
+                    'ยังมีรายการรอส่งเข้าระบบ ต่อเน็ตให้ส่งครบก่อนจึงออกจากระบบได้',
+                    style: TextStyle(color: danger),
+                  )
+                : OutlinedButton(
+                    onPressed: () async {
+                      Navigator.pop(c);
+                      await signOut();
+                    },
+                    child: const Text('ออกจากระบบ'),
+                  ),
           ),
         ),
         child: Column(

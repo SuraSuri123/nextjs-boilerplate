@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import ProductSales from '@/components/ProductSales';
 import { useToast } from '@/components/Toast';
-import { incomeSummary, salesOfDay, voidSale } from '@/lib/api';
+import { incomeSummary, salesOfDay, shiftsOfDay, voidSale } from '@/lib/api';
 import {
   PAYMENT_LABELS,
   UNIT_LABELS,
@@ -18,7 +18,7 @@ import {
   timeLabel,
   todayTH,
 } from '@/lib/format';
-import type { Sale, SummaryRow } from '@/types/database';
+import type { Sale, Shift, SummaryRow } from '@/types/database';
 
 type Mode = 'day' | 'month' | 'product';
 const MODES: { key: Mode; label: string }[] = [
@@ -162,6 +162,7 @@ function Row({ label, value, tone = '' }: { label: string; value: string; tone?:
 function DayView({ day }: { day: string }) {
   const [totals, setTotals] = useState<SummaryRow>(EMPTY);
   const [sales, setSales] = useState<Sale[] | null>(null);
+  const [shifts, setShifts] = useState<Shift[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
   const toast = useToast();
   const showToast = toast.show;
@@ -171,6 +172,8 @@ function DayView({ day }: { day: string }) {
       const [rows, list] = await Promise.all([incomeSummary(day, day, 'day'), salesOfDay(day)]);
       setTotals(sumRows(rows));
       setSales(list);
+      // Staff without the report permission simply see no shifts.
+      setShifts(await shiftsOfDay(day).catch(() => []));
     } catch (e) {
       showToast(`โหลดไม่สำเร็จ: ${errorText(e)}`, 'error');
       setSales([]);
@@ -198,6 +201,7 @@ function DayView({ day }: { day: string }) {
   return (
     <>
       <Totals t={totals} />
+      {shifts.length > 0 && <Shifts list={shifts} />}
       <h2 className="mb-1 font-semibold">รายการขาย</h2>
       {sales === null ? (
         <div className="-mx-4">
@@ -219,10 +223,14 @@ function DayView({ day }: { day: string }) {
                     {s.payment_method === 'mixed'
                       ? `สด ${baht(s.cash_amount ?? 0)} + โอน ${baht(s.transfer_amount ?? 0)}`
                       : PAYMENT_LABELS[s.payment_method]}
+                    {s.offline && <span className="ml-2 text-amber-700">ออฟไลน์</span>}
                     {voided && <span className="ml-2 font-semibold text-red-600">ยกเลิกแล้ว</span>}
                   </p>
                   <p className={`font-bold tabular-nums ${voided ? 'line-through' : ''}`}>{baht(s.total_amount)}</p>
                 </div>
+                {s.check_note && !voided && (
+                  <p className="mt-1 border-l-2 border-amber-600 pl-2 text-sm text-amber-800">ต้องตรวจ: {s.check_note}</p>
+                )}
                 <ul className="mt-1 text-sm text-slate-700">
                   {s.sale_items.map((i) => (
                     <li key={i.sale_item_id} className="flex justify-between gap-2">
@@ -254,6 +262,63 @@ function DayView({ day }: { day: string }) {
         </ul>
       )}
       {toast.node}
+    </>
+  );
+}
+
+function Shifts({ list }: { list: Shift[] }) {
+  return (
+    <>
+      <h2 className="mb-1 font-semibold">กะและลิ้นชักเงิน</h2>
+      <ul className="rows -mx-4 mb-4 divide-y divide-line">
+        {list.map((sh) => {
+          const diff = sh.difference;
+          return (
+            <li key={sh.shift_id} className="px-4 py-3 text-sm">
+              <div className="flex items-baseline justify-between">
+                <p className="font-medium">
+                  เครื่อง {sh.device_tag} · {timeLabel(sh.opened_at)}–{sh.closed_at ? timeLabel(sh.closed_at) : 'ยังเปิดอยู่'}
+                </p>
+                <p className="font-semibold tabular-nums">{baht(sh.sales_total)}</p>
+              </div>
+              <p className="text-slate-500">
+                {sh.opened_by_name ?? '-'}
+                {sh.closed_by_name && sh.closed_by_name !== sh.opened_by_name ? ` / ปิดโดย ${sh.closed_by_name}` : ''} ·{' '}
+                {sh.bills} บิล · สด {baht(sh.cash_sales)} · โอน {baht(sh.transfer_sales)}
+              </p>
+              <dl className="mt-1 grid grid-cols-2 gap-x-4 text-slate-700">
+                <dt>เงินทอนตั้งต้น</dt>
+                <dd className="text-right tabular-nums">{baht(sh.opening_cash)}</dd>
+                {(sh.cash_in > 0 || sh.cash_out > 0) && (
+                  <>
+                    <dt>เงินเข้า / ออก</dt>
+                    <dd className="text-right tabular-nums">
+                      {baht(sh.cash_in)} / -{baht(sh.cash_out)}
+                    </dd>
+                  </>
+                )}
+                <dt>ควรมีในลิ้นชัก</dt>
+                <dd className="text-right tabular-nums">{baht(sh.expected_cash)}</dd>
+                {sh.counted_cash != null && (
+                  <>
+                    <dt>นับได้จริง</dt>
+                    <dd className="text-right tabular-nums">{baht(sh.counted_cash)}</dd>
+                    <dt>ขาด / เกิน</dt>
+                    <dd
+                      className={`text-right font-semibold tabular-nums ${
+                        diff == null || diff === 0 ? '' : diff < 0 ? 'text-red-600' : 'text-amber-700'
+                      }`}
+                    >
+                      {diff == null || diff === 0 ? 'ตรง' : diff < 0 ? `ขาด ${baht(-diff)}` : `เกิน ${baht(diff)}`}
+                    </dd>
+                  </>
+                )}
+              </dl>
+              {sh.note && <p className="mt-1 text-slate-500">หมายเหตุ: {sh.note}</p>}
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }

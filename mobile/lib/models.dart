@@ -78,6 +78,20 @@ class Product {
     'is_active': isActive,
   };
 
+  Product withStock(double s) => Product(
+    id: id,
+    sku: sku,
+    name: name,
+    category: category,
+    unit: unit,
+    price: price,
+    costPrice: costPrice,
+    stock: (s * 1000).round() / 1000,
+    lowAt: lowAt,
+    imageUrl: imageUrl,
+    isActive: isActive,
+  );
+
   bool get isKg => unit == 'kg';
   bool get isOut => stock <= 0;
   bool get isLow => !isOut && stock <= lowAt;
@@ -123,6 +137,12 @@ class Sale {
   final String status;
   final String? sellerName;
   final List<SaleItem> items;
+
+  /// Sold while offline: kept on the phone, not in the database yet.
+  final bool queued;
+
+  /// What the owner should check, e.g. stock was short when it reached the database.
+  final String? checkNote;
   Sale.fromJson(Map<String, dynamic> j)
     : id = i(j['sale_id']),
       date = j['sale_date'] as String,
@@ -136,6 +156,8 @@ class Sale {
       cashReceived = j['cash_received'] == null ? null : n(j['cash_received']),
       status = j['status'] as String? ?? 'completed',
       sellerName = j['created_by_name'] as String?,
+      queued = j['_queued'] == true,
+      checkNote = j['check_note'] as String?,
       items = ((j['sale_items'] as List?) ?? []).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList()
         ..sort((a, b) => a.id.compareTo(b.id));
   bool get voided => status == 'voided';
