@@ -8,13 +8,25 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
-const pool = new Pool({ database: process.env.PGDATABASE || 'screens' });
+// Sign-in looks up users with the test runner's account (Supabase Auth is a
+// separate server too); API calls connect as "authenticator", not a
+// superuser, and switch to anon/authenticated the way PostgREST does.
+const database = process.env.PGDATABASE || 'screens';
+const authPool = new Pool({ database });
+const apiPool = new Pool({ database, user: 'authenticator', password: process.env.AUTHENTICATOR_PASSWORD });
 const PORT = Number(process.env.MOCK_PORT || 54321);
-const cors = {
-  'access-control-allow-origin': '*',
-  'access-control-allow-headers': '*',
-  'access-control-allow-methods': '*',
-};
+// Only pages served from this machine may call it.
+const localOrigin = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
+const cors = (origin) =>
+  origin && localOrigin.test(origin)
+    ? {
+        'access-control-allow-origin': origin,
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        vary: 'Origin',
+      }
+    : {};
+const argName = /^[a-z_][a-z0-9_]{0,62}$/;
 const uuidRe = /^[0-9a-f-]{36}$/;
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 // supabase-js (the website) wants a JWT; the app is happy with the bare id.
@@ -30,7 +42,7 @@ const subOf = (h) => {
   }
 };
 const send = (res, code, obj) => {
-  res.writeHead(code, { 'content-type': 'application/json', ...cors });
+  res.writeHead(code, { 'content-type': 'application/json', ...cors(res.req.headers.origin) });
   res.end(obj === undefined ? '' : JSON.stringify(obj));
 };
 
@@ -41,7 +53,7 @@ async function auth(req, res, u, body) {
     if (u.searchParams.get('grant_type') === 'refresh_token') {
       id = String(b.refresh_token || '').slice(2);
     } else {
-      const r = await pool.query('select id from auth.users where email = $1', [b.email]);
+      const r = await authPool.query('select id from auth.users where email = $1', [b.email]);
       if (!r.rows.length || b.password !== '123456') {
         return send(res, 400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
       }
@@ -67,9 +79,12 @@ async function auth(req, res, u, body) {
 
 async function rpc(req, res, fn, body) {
   const params = body ? JSON.parse(body) : {};
+  if (!argName.test(fn) || !Object.keys(params).every((k) => argName.test(k))) {
+    return send(res, 400, { code: 'PGRST100', message: 'bad function or argument name' });
+  }
   const sub = subOf(req.headers.authorization);
   const role = uuidRe.test(sub) ? 'authenticated' : 'anon';
-  const c = await pool.connect();
+  const c = await apiPool.connect();
   try {
     const meta = await c.query(
       `select proretset, provolatile from pg_proc where proname = $1 and pronamespace = 'public'::regnamespace limit 1`,
@@ -119,6 +134,8 @@ http
       const body = Buffer.concat(chunks).toString();
       const u = new URL(req.url, 'http://x');
       try {
+        const origin = req.headers.origin;
+        if (origin && !localOrigin.test(origin)) return send(res, 403, { message: 'not from this machine' });
         if (req.method === 'OPTIONS') return send(res, 204);
         if (u.pathname.startsWith('/auth/v1/')) return await auth(req, res, u, body);
         if (u.pathname.startsWith('/storage/v1/')) return send(res, 404, { message: 'no files in the stand-in' });

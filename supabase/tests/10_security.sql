@@ -6,6 +6,14 @@ select tests.eq((select count(*)::int from pg_tables where schemaname = 'public'
 select tests.eq((select count(*)::int from information_schema.role_table_grants
                  where table_schema = 'public' and grantee in ('anon', 'authenticated')), 0,
   'anon and signed-in users have no direct table rights');
+select tests.eq((select count(*)::int from information_schema.role_table_grants
+                 where table_schema = 'public' and grantee = 'PUBLIC'), 0,
+  'no table is open to everyone (PUBLIC)');
+select tests.eq((select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                 where n.nspname = 'public' and p.prosecdef
+                   and aclcontains(coalesce(p.proacl, acldefault('f', p.proowner)),
+                                   makeaclitem(0, p.proowner, 'EXECUTE', false))), null,
+  'no security definer function is open to everyone (PUBLIC)');
 select tests.eq((select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                  where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')), null,
   'anon can run no public function');
@@ -23,6 +31,11 @@ select private.check_request() \gset
 commit;
 select tests.ok(true, 'rate-limit hook works in a read-only request');
 select tests.lives('select private.check_request()', 'rate-limit hook counts a normal request');
+:as_db
+select tests.ok((select hits from private.rate_hits where key = 'u:00000000-0000-0000-0000-00000000000a') >= 1,
+  'rate-limit hook counts writes per user');
+select tests.ok((select hits from private.rate_hits where key = 'ip:203.0.113.7') >= 1,
+  'rate-limit hook counts writes per address');
 
 -- The Edge Function adds staff with the service key through PostgREST:
 -- hook first, then insert (the bug behind "adding staff fails", 11 Dec).
@@ -44,16 +57,16 @@ select tests.throws('select my_profile()', '%permission denied%', 'anon cannot c
 select tests.throws('select * from products', '%permission denied%', 'anon cannot read products');
 :as_db
 set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000ff';
-select tests.throws('select list_products()', '%', 'signed-in stranger (not staff) is refused');
+select tests.throws('select list_products()', '%ไม่มีสิทธิ์%', 'signed-in stranger (not staff) is refused');
 select tests.throws('select * from sales', '%permission denied%', 'signed-in users cannot read tables directly');
 
 -- staff limits (default permissions)
 :as_staff
 select tests.eq(my_profile()->>'role', 'staff', 'staff profile says staff');
-select tests.throws($q$select save_store_settings('{"name":"x"}')$q$, '%', 'staff cannot change shop settings');
-select tests.throws('select staff_list()', '%', 'staff cannot list staff');
-select tests.throws('select shifts_of_day(current_date)', '%', 'staff cannot see shift report');
-select tests.throws($q$select save_product(null, 'x', 'y', 'item', 1, 1)$q$, '%', 'staff cannot add products by default');
+select tests.throws($q$select save_store_settings('{"name":"x"}')$q$, '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'staff cannot change shop settings');
+select tests.throws('select staff_list()', '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'staff cannot list staff');
+select tests.throws('select shifts_of_day(current_date)', '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'staff cannot see shift report');
+select tests.throws($q$select save_product(null, 'x', 'y', 'item', 1, 1)$q$, '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'staff cannot add products by default');
 :as_owner
 select tests.eq(my_profile()->>'role', 'owner', 'owner profile says owner');
 select tests.lives('select staff_list()', 'owner can list staff');
