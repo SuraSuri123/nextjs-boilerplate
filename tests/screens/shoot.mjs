@@ -1,0 +1,100 @@
+// Screenshots of the website and the app at several screen sizes, against the
+// local Supabase stand-in (tests/mock). Fails if any database call fails or a
+// page throws; reports pages wider than the screen as warnings.
+//   WEB_URL=http://127.0.0.1:3005 APP_URL=http://127.0.0.1:8099 node tests/screens/shoot.mjs out/
+import { chromium } from 'playwright';
+import { mkdirSync, writeFileSync } from 'node:fs';
+
+const out = process.argv[2] || 'screens';
+const WEB = process.env.WEB_URL;
+const APP = process.env.APP_URL;
+const API = process.env.API_URL || 'http://127.0.0.1:54321';
+const OWNER = '00000000-0000-0000-0000-00000000000a';
+
+const SIZES = [
+  { name: 'phone-small', width: 360, height: 740 },
+  { name: 'phone', width: 412, height: 915 },
+  { name: 'phone-landscape', width: 740, height: 360 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'tablet-landscape', width: 1024, height: 768 },
+  { name: 'desktop', width: 1280, height: 800 },
+];
+const WEB_PAGES = ['/stock', '/stock/moves', '/stock/buy', '/stock/report', '/summary', '/users'];
+
+const problems = [];
+const warnings = [];
+mkdirSync(out, { recursive: true });
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+
+function watch(page, where) {
+  page.on('response', (r) => {
+    if (r.url().startsWith(API) && r.status() >= 400 && !r.url().includes('/storage/')) {
+      problems.push(`${where}: ${r.status()} ${new URL(r.url()).pathname}`);
+    }
+  });
+  page.on('pageerror', (e) => problems.push(`${where}: page error ${e.message}`));
+}
+
+if (WEB) {
+  for (const size of SIZES) {
+    const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    const page = await ctx.newPage();
+    watch(page, `web ${size.name}`);
+    await page.goto(`${WEB}/login`);
+    await page.waitForLoadState('networkidle');
+    if (size.name === 'phone') await page.screenshot({ path: `${out}/web-${size.name}-login.png` });
+    const inputs = page.locator('input');
+    await inputs.nth(0).fill('rene@example.com');
+    await inputs.nth(1).fill('123456');
+    await page.keyboard.press('Enter');
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 });
+    for (const path of WEB_PAGES) {
+      await page.goto(WEB + path);
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(500);
+      const slug = path.replaceAll('/', '-').replace(/^-/, '');
+      await page.screenshot({ path: `${out}/web-${size.name}-${slug}.png`, fullPage: true });
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (wide > 1) warnings.push(`web ${size.name} ${path}: ${wide}px wider than the screen`);
+    }
+    await ctx.close();
+  }
+}
+
+if (APP) {
+  // shared_preferences on the web stores the JSON text JSON-encoded once more.
+  const session = JSON.stringify(
+    JSON.stringify({ access_token: OWNER, refresh_token: 'r-' + OWNER, expires_at: 4102444800, user: { id: OWNER } }),
+  );
+  for (const size of SIZES.filter((s) => s.name !== 'desktop')) {
+    const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    const page = await ctx.newPage();
+    watch(page, `app ${size.name}`);
+    await page.goto(APP);
+    await page.evaluate((s) => {
+      localStorage.clear();
+      localStorage.setItem('flutter.auth_session_v1', s);
+    }, session);
+    await page.reload();
+    await page.waitForTimeout(6000);
+    await page.screenshot({ path: `${out}/app-${size.name}-1-sell.png` });
+    // The owner's bottom tabs: sell, stock, summary, account (equal parts).
+    for (const [i, name] of [[1, '2-stock'], [2, '3-summary']]) {
+      await page.mouse.click((size.width / 4) * (i + 0.5), size.height - 25);
+      await page.waitForTimeout(2000);
+      await page.screenshot({ path: `${out}/app-${size.name}-${name}.png` });
+    }
+    await ctx.close();
+  }
+}
+
+await browser.close();
+const report = [
+  `Screens in ${out}`,
+  problems.length ? `PROBLEMS:\n${problems.join('\n')}` : 'No failed database calls or page errors.',
+  warnings.length ? `WARNINGS (wider than the screen):\n${warnings.join('\n')}` : 'Nothing wider than the screen.',
+].join('\n\n');
+writeFileSync(`${out}/report.txt`, report + '\n');
+console.log(report);
+for (const w of warnings) console.log(`::warning::${w}`);
+process.exit(problems.length ? 1 : 0);

@@ -1,0 +1,9 @@
+{
+  "name": "screens",
+  "private": true,
+  "type": "module",
+  "description": "Screenshots at several screen sizes, for review only",
+  "dependencies": {
+    "playwright": "^1.50.0"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "supabase-stand-in",
+  "private": true,
+  "description": "Local stand-in for Supabase, for screenshots and on-screen tests only",
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

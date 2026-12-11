@@ -1,0 +1,140 @@
+# Checks every pull request before it reaches Rene:
+#   database  builds a test database from supabase/schema.sql (fresh, and as an
+#             upgrade from the target branch) and runs supabase/tests: money,
+#             stock, shifts and who may do what.
+#   web       type check, lint and build of the website.
+#   screens   website and app on a local stand-in for Supabase, photographed at
+#             six screen sizes. Fails if any database call or page breaks;
+#             download the "screens" artifact to look at the pictures.
+# The app's own code checks (analyze, tests) run in android.yml.
+
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PGHOST: localhost
+  PGUSER: postgres
+  PGPASSWORD: postgres
+
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fresh install
+        run: supabase/tests/run.sh
+      - name: Upgrade from the target branch
+        if: github.event_name == 'pull_request'
+        run: |
+          if git show "origin/${{ github.base_ref }}:supabase/schema.sql" > "$RUNNER_TEMP/base.sql" 2>/dev/null; then
+            supabase/tests/run.sh "$RUNNER_TEMP/base.sql"
+          else
+            echo "The target branch has no schema.sql yet."
+          fi
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: checks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx eslint
+      - run: npx next build
+
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: checks
+      PGDATABASE: screens
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+          cache: true
+
+      - name: Test shop in the database
+        run: |
+          psql -d postgres -c 'create database screens'
+          for f in supabase/tests/00_platform.sql supabase/schema.sql supabase/tests/02_seed.sql tests/screens/demo.sql; do
+            psql -X -q -v ON_ERROR_STOP=1 -f "$f" > /dev/null
+          done
+
+      - name: Supabase stand-in
+        run: |
+          npm install --prefix tests/mock --no-audit --no-fund
+          nohup node tests/mock/server.mjs > "$RUNNER_TEMP/mock.log" 2>&1 &
+
+      - name: Website
+        run: |
+          npm ci
+          npx next build
+          nohup npx next start -p 3005 > "$RUNNER_TEMP/web.log" 2>&1 &
+
+      - name: App (as a web page)
+        working-directory: mobile
+        run: |
+          # A throwaway web build of the same app code; nothing here is committed.
+          flutter create --platforms web --project-name stock_app . > /dev/null
+          echo '{"SUPABASE_URL":"http://127.0.0.1:54321","SUPABASE_KEY":"checks"}' > "$RUNNER_TEMP/mock.json"
+          flutter build web --no-web-resources-cdn --dart-define-from-file="$RUNNER_TEMP/mock.json"
+          cd build/web && nohup python3 -m http.server 8099 > "$RUNNER_TEMP/app.log" 2>&1 &
+
+      - name: Screenshots
+        run: |
+          npm install --prefix tests/screens --no-audit --no-fund
+          npx --prefix tests/screens playwright install --with-deps chromium
+          npx wait-on -t 60000 http://127.0.0.1:3005/login http://127.0.0.1:8099 || true
+          WEB_URL=http://127.0.0.1:3005 APP_URL=http://127.0.0.1:8099 node tests/screens/shoot.mjs screens
+
+      - name: Stand-in log
+        if: always()
+        run: cat "$RUNNER_TEMP/mock.log" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: screens/
+          retention-days: 14
