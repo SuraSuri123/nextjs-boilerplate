@@ -6,8 +6,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../format.dart';
 import '../models.dart';
+import '../outbox.dart';
+import '../shift.dart';
 import '../ui.dart';
 import 'receipt.dart';
+import 'shift_sheet.dart';
 
 const _cartKey = 'stock_cart_v1';
 const _all = 'ทั้งหมด';
@@ -37,12 +40,16 @@ class _SellScreenState extends State<SellScreen> {
   void initState() {
     super.initState();
     store.addListener(_changed);
+    Outbox.instance.addListener(_changed);
+    ShiftStore.instance.addListener(_changed);
     _loadCart();
   }
 
   @override
   void dispose() {
     store.removeListener(_changed);
+    Outbox.instance.removeListener(_changed);
+    ShiftStore.instance.removeListener(_changed);
     search.dispose();
     super.dispose();
   }
@@ -88,7 +95,10 @@ class _SellScreenState extends State<SellScreen> {
   double get subtotal => lines.fold(0.0, (s, l) => s + lineTotal(l.$1.price, l.$2));
 
   void setQty(Product p, double v) {
-    final q = _roundQty(p, v).clamp(double.negativeInfinity, p.stock).toDouble();
+    // Offline the stock on this phone may be out of date, so selling more is
+    // allowed (with a warning); the database flags it for a stock count.
+    final offline = !Outbox.instance.online;
+    final q = _roundQty(p, v).clamp(double.negativeInfinity, offline ? double.infinity : p.stock).toDouble();
     setState(() {
       if (q <= 0) {
         cart.remove(p.id);
@@ -101,7 +111,7 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   void tapProduct(Product p) {
-    if (p.isOut) {
+    if (p.isOut && Outbox.instance.online) {
       toast(context, '${p.name} หมดแล้ว', error: true);
       return;
     }
@@ -124,9 +134,15 @@ class _SellScreenState extends State<SellScreen> {
     );
     setState(() {});
     if (sale == null || !mounted) return;
+    if (sale.queued) {
+      await store.applyLocalSale({for (final (p, q) in lines) p.id: q});
+    } else {
+      store.refresh();
+    }
+    await ShiftStore.instance.addSale(sale.cash, sale.transfer);
     setState(cart.clear);
     _saveCart();
-    store.refresh();
+    if (!mounted) return;
     await Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
   }
@@ -155,36 +171,23 @@ class _SellScreenState extends State<SellScreen> {
           decoration: const BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
-          padding: const EdgeInsets.only(top: 10),
           child: Column(
             children: [
+              _statusBar(),
               Padding(
-                padding: const EdgeInsets.only(left: 16, right: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: search,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: 'ค้นหาสินค้า / รหัส',
-                          suffixIcon: search.text.isEmpty
-                              ? null
-                              : TextButton(
-                                  onPressed: () => setState(search.clear),
-                                  child: const Text('ล้าง', style: TextStyle(color: muted)),
-                                ),
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
-                      child: const Text(
-                        'บิลวันนี้',
-                        style: TextStyle(color: brand, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  controller: search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'ค้นหาสินค้า / รหัส',
+                    suffixIcon: search.text.isEmpty
+                        ? null
+                        : TextButton(
+                            onPressed: () => setState(search.clear),
+                            child: const Text('ล้าง', style: TextStyle(color: muted)),
+                          ),
+                  ),
                 ),
               ),
               if (cats.length > 2 && q.isEmpty)
@@ -274,6 +277,88 @@ class _SellScreenState extends State<SellScreen> {
   }
 }
 
+extension on _SellScreenState {
+  /// Unsent work, the shift and today's bills, above the search.
+  Widget _statusBar() {
+    final ob = Outbox.instance;
+    final shift = ShiftStore.instance;
+    const link = TextStyle(color: brand, fontWeight: FontWeight.w600, fontSize: 14);
+    return Column(
+      children: [
+        if (ob.pending.isNotEmpty || ob.failed.isNotEmpty)
+          Container(
+            color: const Color(0xFFFFF7E6),
+            padding: const EdgeInsets.only(left: 16, right: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    [
+                      if (ob.pending.isNotEmpty)
+                        'รอส่ง ${ob.pending.length} รายการ${ob.online ? '' : ' · ไม่มีเน็ต'}'
+                            '${ob.sending ? ' · กำลังส่ง…' : ''}',
+                      if (ob.failed.isNotEmpty) 'ส่งไม่ได้ ${ob.failed.length}',
+                    ].join(' · '),
+                    style: const TextStyle(fontSize: 14, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (ob.failed.isNotEmpty)
+                  TextButton(
+                    onPressed: () => openSheet<void>(context, (_) => const FailedSheet()),
+                    child: const Text('ดู', style: link),
+                  ),
+                if (ob.pending.isNotEmpty)
+                  TextButton(
+                    onPressed: ob.sending ? null : ob.send,
+                    child: const Text('ส่งเลย', style: link),
+                  ),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+          child: Row(
+            children: [
+              TextButton(
+                onPressed: () => openSheet<void>(context, (_) => const ShiftSheet()),
+                child: Text(
+                  shift.isOpen ? 'กะเปิดตั้งแต่ ${timeLabel(shift.current!['opened_at'] as String)}' : 'เปิดกะ',
+                  style: link,
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
+                child: const Text('บิลวันนี้', style: link),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Product name written in the photo square, for products without a photo
+/// (or when the photo cannot load offline).
+class _NameSquare extends StatelessWidget {
+  final String name;
+  const _NameSquare(this.name);
+  @override
+  Widget build(BuildContext context) => Container(
+    color: const Color(0xFFF4F4F1),
+    alignment: Alignment.center,
+    padding: const EdgeInsets.all(6),
+    child: Text(
+      name,
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600, color: ink),
+    ),
+  );
+}
+
 /// One product button: photo (or the first letters of its name), name, price.
 /// The amount already in the cart sits in the corner.
 class _ProductTile extends StatelessWidget {
@@ -311,24 +396,13 @@ class _ProductTile extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     LayoutBuilder(
-                      builder: (_, c) => p.imageUrl != null
-                          ? ProductThumb(p.imageUrl, size: c.maxWidth)
-                          : Container(
-                              color: const Color(0xFFF4F4F1),
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.all(6),
-                              child: Text(
-                                p.name,
-                                maxLines: 4,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  height: 1.3,
-                                  fontWeight: FontWeight.w600,
-                                  color: ink,
-                                ),
-                              ),
+                      builder: (_, c) => p.imageUrl == null
+                          ? _NameSquare(p.name)
+                          : Image.network(
+                              p.imageUrl!,
+                              fit: BoxFit.cover,
+                              cacheWidth: (c.maxWidth * MediaQuery.of(context).devicePixelRatio).round(),
+                              errorBuilder: (_, _, _) => _NameSquare(p.name),
                             ),
                     ),
                     if (picked)
@@ -422,29 +496,47 @@ class _CartSheetState extends State<_CartSheet> {
     super.dispose();
   }
 
+  /// Saves straight to the database when there is internet. Without it (or
+  /// while older work is still waiting to be sent) the bill is kept on the
+  /// phone and sent later; the receipt shows it as waiting.
   Future<void> _save(double total, double cashPart, double? got) async {
     setState(() => saving = true);
+    receiptNo ??= await nextReceiptNo();
+    final payload = <String, dynamic>{
+      'items': [
+        for (final (p, q) in widget.lines())
+          {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
+      ],
+      'pay': pay,
+      'discount': round2((parseNum(discount.text) ?? 0).clamp(0, double.infinity)),
+      if (pay == 'mixed') 'transfer': round2(total - cashPart),
+      if (cashPart > 0 && got != null) 'cash_received': got,
+      'client_id': clientId,
+      'receipt_no': receiptNo,
+      'shift_id': ?ShiftStore.instance.id,
+      'sold_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    final ob = Outbox.instance;
+    Sale sale;
     try {
-      receiptNo ??= await nextReceiptNo();
-      final sale = await checkoutSale(
-        items: [
-          for (final (p, q) in widget.lines()) {'product_id': p.id, 'quantity': q},
-        ],
-        pay: pay,
-        discount: round2((parseNum(discount.text) ?? 0).clamp(0, double.infinity)),
-        transfer: pay == 'mixed' ? total - cashPart : 0,
-        cashReceived: cashPart > 0 ? got : null,
-        clientId: clientId,
-        receiptNo: receiptNo,
-      );
-      if (!mounted) return;
-      Navigator.pop(context, sale);
+      if (ob.pending.isNotEmpty) throw const _KeepOnPhone();
+      sale = await sendSale(payload).timeout(const Duration(seconds: 8));
+      ob.online = true;
     } catch (e) {
-      if (!mounted) return;
-      setState(() => saving = false);
-      toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
-      widget.onFailed();
+      if (Outbox.isRefusal(e)) {
+        if (!mounted) return;
+        setState(() => saving = false);
+        toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
+        widget.onFailed();
+        return;
+      }
+      if (e is! _KeepOnPhone) ob.online = false;
+      final offline = {...payload, 'offline': true};
+      await ob.add('sale', offline);
+      sale = localSale(offline);
     }
+    if (!mounted) return;
+    Navigator.pop(context, sale);
   }
 
   @override
@@ -610,6 +702,10 @@ class _CartSheetState extends State<_CartSheet> {
             ),
     );
   }
+}
+
+class _KeepOnPhone implements Exception {
+  const _KeepOnPhone();
 }
 
 /// Type an amount: a weight for products sold by the kilo, a count otherwise.

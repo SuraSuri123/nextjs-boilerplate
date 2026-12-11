@@ -49,7 +49,30 @@ export interface Sale {
   voided_at: string | null;
   created_by_name?: string | null;
   voided_by_name?: string | null;
+  offline?: boolean;
+  check_note?: string | null;
   sale_items: SaleItem[];
+}
+
+/** One cash-drawer shift from the app (v7). */
+export interface Shift {
+  shift_id: string;
+  device_tag: string;
+  opened_at: string;
+  opened_by_name: string | null;
+  closed_at: string | null;
+  closed_by_name: string | null;
+  opening_cash: number;
+  counted_cash: number | null;
+  note: string | null;
+  bills: number;
+  sales_total: number;
+  cash_sales: number;
+  transfer_sales: number;
+  cash_in: number;
+  cash_out: number;
+  expected_cash: number;
+  difference: number | null;
 }
 
 export interface SummaryRow {

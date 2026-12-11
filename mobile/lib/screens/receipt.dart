@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../format.dart';
 import '../models.dart';
+import '../outbox.dart';
 import '../ui.dart';
 
 /// A receipt laid out like a 58 mm till slip: black on white, one column.
@@ -70,6 +71,7 @@ class ReceiptView extends StatelessWidget {
             pair('รับเงินมา', baht(s.cashReceived!).replaceFirst('฿', '')),
             pair('เงินทอน', baht(change).replaceFirst('฿', ''), style: bold),
           ],
+          if (s.queued) ...[rule, const Text('ยังไม่ได้ส่งเข้าระบบ (ไม่มีเน็ต)', textAlign: TextAlign.center)],
           if (s.voided) ...[rule, const Text('ยกเลิกแล้ว', textAlign: TextAlign.center, style: bold)],
           if (header.footer != null) ...[rule, Text(header.footer!, textAlign: TextAlign.center)],
         ],
@@ -175,57 +177,99 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
     }
   }
 
+  Widget _row(BuildContext context, Sale s) {
+    return InkWell(
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: s))),
+      child: Container(
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: line)),
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.number, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(
+                    '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}'
+                    '${s.voided ? ' · ยกเลิกแล้ว' : ''}${s.queued ? ' · รอส่ง' : ''}',
+                    style: TextStyle(fontSize: 13, color: s.voided ? danger : muted),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              baht(s.total),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontFeatures: tabular,
+                decoration: s.voided ? TextDecoration.lineThrough : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final list = sales;
+    final queued = [
+      for (final e in Outbox.instance.pending.reversed)
+        if (e.kind == 'sale') localSale(e.payload),
+    ];
+    final list = sales == null ? null : [...queued, ...sales!];
     return SheetFrame(
       title: 'บิลวันนี้',
       body: error != null
-          ? ErrorLine(error!)
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [ErrorLine('โหลดบิลจากระบบไม่ได้: $error'), for (final s in queued) _row(context, s)],
+            )
           : list == null
-          ? const LoadingRows()
+          ? (queued.isEmpty ? const LoadingRows() : Column(children: [for (final s in queued) _row(context, s)]))
           : list.isEmpty
           ? const EmptyText('วันนี้ยังไม่มีบิล')
-          : Column(
-              children: [
-                for (final s in list)
-                  InkWell(
-                    onTap: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: s))),
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        border: Border(bottom: BorderSide(color: line)),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(s.number, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                Text(
-                                  '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}'
-                                  '${s.voided ? ' · ยกเลิกแล้ว' : ''}',
-                                  style: TextStyle(fontSize: 13, color: s.voided ? danger : muted),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            baht(s.total),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: tabular,
-                              decoration: s.voided ? TextDecoration.lineThrough : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          : Column(children: [for (final s in list) _row(context, s)]),
     );
   }
+}
+
+/// A receipt for a bill kept on the phone, built from what will be sent.
+Sale localSale(Map<String, dynamic> p) {
+  final items = (p['items'] as List).cast<Map>();
+  final subtotal = items.fold(0.0, (s, e) => s + lineTotal(n(e['unit_price']), n(e['quantity'])));
+  final discount = n(p['discount']).clamp(0, subtotal).toDouble();
+  final total = round2(subtotal - discount);
+  final transfer = switch (p['pay']) {
+    'transfer' => total,
+    'mixed' => n(p['transfer']).clamp(0, total).toDouble(),
+    _ => 0.0,
+  };
+  return Sale.fromJson({
+    'sale_id': 0,
+    'sale_date': p['sold_at'],
+    'receipt_no': p['receipt_no'],
+    'payment_method': p['pay'],
+    'subtotal': subtotal,
+    'discount_amount': discount,
+    'total_amount': total,
+    'cash_amount': round2(total - transfer),
+    'transfer_amount': transfer,
+    'cash_received': p['cash_received'],
+    'created_by_name': me?.displayName,
+    '_queued': true,
+    'sale_items': [
+      for (final e in items)
+        {
+          'product_name': e['name'],
+          'unit': e['unit'],
+          'quantity': e['quantity'],
+          'unit_price': e['unit_price'],
+          'subtotal': lineTotal(n(e['unit_price']), n(e['quantity'])),
+        },
+    ],
+  });
 }

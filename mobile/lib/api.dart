@@ -119,6 +119,17 @@ class ProductStore extends ChangeNotifier {
     }
   }
 
+  /// Takes a sale made offline out of the stock shown on this phone, until
+  /// the next load from the database brings the real numbers.
+  Future<void> applyLocalSale(Map<int, double> sold) async {
+    products = [for (final p in products) sold.containsKey(p.id) ? p.withStock(p.stock - sold[p.id]!) : p];
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_productCache, jsonEncode(products.map((p) => p.toJson()).toList()));
+    } catch (_) {}
+  }
+
   List<String> get categories {
     final s = products.map((p) => p.category).toSet().toList()..sort();
     return s;
@@ -229,6 +240,12 @@ Future<Sale> checkoutSale({
       'receipt_no': receiptNo ?? await nextReceiptNo(),
     },
   });
+  return Sale.fromJson((r as Map).cast<String, dynamic>());
+}
+
+/// Sends one bill (see checkout_sale in schema.sql). Throws on failure.
+Future<Sale> sendSale(Map<String, dynamic> sale) async {
+  final r = await rpc('checkout_sale', {'p_sale': sale});
   return Sale.fromJson((r as Map).cast<String, dynamic>());
 }
 
