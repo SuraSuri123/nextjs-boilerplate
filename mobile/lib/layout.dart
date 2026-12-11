@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 ///   phone        under 600 wide   bottom tabs, cart in a sheet
 ///   tablet/side  600 and up       tabs down the left side
 ///   split        900 and up       selling: product grid and cart side by side
+///                                 (screen width, side tabs included)
 const railFrom = 600.0;
 const splitFrom = 900.0;
 

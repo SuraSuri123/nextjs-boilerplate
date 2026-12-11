@@ -107,6 +107,11 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   final store = ProductStore();
   int tab = 0;
+
+  /// The tab pages move between two layouts when the screen turns (bottom
+  /// tabs under 600px, side tabs above): this key keeps them alive, cart and
+  /// all, instead of building them anew.
+  final pagesKey = GlobalKey();
   final visited = {0};
 
   @override
@@ -138,6 +143,7 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final pages = IndexedStack(
+      key: pagesKey,
       index: tab,
       children: [
         SellScreen(store: store),
@@ -157,13 +163,21 @@ class _ShellState extends State<Shell> {
                 decoration: const BoxDecoration(
                   border: Border(right: BorderSide(color: line)),
                 ),
-                child: Column(
-                  children: [
-                    _navItem(0, 'ขาย', side: true),
-                    _navItem(1, 'สต็อก', side: true),
-                    if (me!.canViewReports) _navItem(2, 'สรุป', side: true),
-                    const Spacer(),
-                    SizedBox(height: 64, child: _accountItem(side: true)),
+                // Scrolls when short (a phone on its side with the keyboard up).
+                child: CustomScrollView(
+                  slivers: [
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Column(
+                        children: [
+                          _navItem(0, 'ขาย', side: true),
+                          _navItem(1, 'สต็อก', side: true),
+                          if (me!.canViewReports) _navItem(2, 'สรุป', side: true),
+                          const Spacer(),
+                          SizedBox(height: 64, child: _accountItem(side: true)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),

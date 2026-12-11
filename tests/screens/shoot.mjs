@@ -33,7 +33,10 @@ function watch(page, where) {
     }
   });
   page.on('requestfailed', (r) => {
-    if (r.url().startsWith(API)) problems.push(`${where}: no answer from ${new URL(r.url()).pathname}`);
+    // Leaving a page cancels its calls (ERR_ABORTED); photos are not checked.
+    if (!r.url().startsWith(API) || r.url().includes('/storage/')) return;
+    if ((r.failure()?.errorText ?? '').includes('ERR_ABORTED')) return;
+    problems.push(`${where}: no answer from ${new URL(r.url()).pathname}`);
   });
   page.on('pageerror', (e) => problems.push(`${where}: page error ${e.message}`));
   // A screen that never reached the database (say, stuck on sign-in) is a failure too.
