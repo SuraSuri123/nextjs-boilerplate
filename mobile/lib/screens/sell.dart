@@ -220,7 +220,14 @@ class _SellScreenState extends State<SellScreen> {
       final payload = <String, dynamic>{
         'items': [
           for (final (p, q) in ls)
-            {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
+            {
+              'product_id': p.id,
+              'quantity': q,
+              'unit_price': p.price,
+              'name': p.name,
+              'unit': p.unit,
+              'vat_exempt': p.vatExempt,
+            },
         ],
         'pay': f.pay,
         'discount': f.discount,

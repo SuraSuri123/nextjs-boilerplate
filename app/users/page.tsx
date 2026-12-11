@@ -6,8 +6,10 @@ import Sheet from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import {
   createStaff,
+  listDevices,
   listStaff,
   myProfile,
+  saveDevice,
   saveStoreSettings,
   setStaffActive,
   setStaffPin,
@@ -15,7 +17,7 @@ import {
   updateStaff,
 } from '@/lib/api';
 import { dateTimeLabel, errorText } from '@/lib/format';
-import type { ReceiptSettings, StaffMember, StaffPerms } from '@/types/database';
+import type { PosDevice, ReceiptSettings, StaffMember, StaffPerms } from '@/types/database';
 
 const PERM_LABELS: { key: keyof StaffPerms; label: string; hint: string }[] = [
   { key: 'can_receive', label: 'รับของเข้า', hint: 'เพิ่มสต็อกเมื่อของมาส่ง' },
@@ -46,11 +48,21 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<StaffMember | 'new' | null>(null);
   const [shop, setShop] = useState({ name: me.store_name, receipt: me.receipt });
   const [editingShop, setEditingShop] = useState(false);
+  const [editingTax, setEditingTax] = useState(false);
+  const [devices, setDevices] = useState<PosDevice[]>([]);
+  const [editingDevice, setEditingDevice] = useState<PosDevice | null>(null);
   const toast = useToast();
+
+  const reloadShop = async () => {
+    const p = await myProfile(true);
+    if (p) setShop({ name: p.store_name, receipt: p.receipt });
+  };
 
   const refresh = useCallback(async () => {
     try {
       setPeople(await listStaff());
+      // devices came with v8; an older database simply has none to show
+      setDevices(await listDevices().catch(() => []));
       setError(null);
     } catch (e) {
       setError(errorText(e));
@@ -128,6 +140,61 @@ export default function UsersPage() {
         </div>
       </section>
 
+
+      <section className="mt-8">
+        <div className="flex items-end justify-between px-4">
+          <h2 className="group-label px-0">ภาษีมูลค่าเพิ่ม (VAT)</h2>
+          <button className="pb-1 text-sm font-semibold text-brand" onClick={() => setEditingTax(true)}>
+            แก้ไข
+          </button>
+        </div>
+        <div className="border-y border-line px-4 py-3 text-sm">
+          {shop.receipt?.vat_registered ? (
+            <>
+              <p className="font-semibold">จด VAT {shop.receipt.vat_rate ?? 7}% · ราคาขายรวม VAT แล้ว</p>
+              <p className="text-slate-600">
+                เลขประจำตัวผู้เสียภาษี {shop.receipt.tax_id} · {branchLabel(shop.receipt.branch_no)}
+              </p>
+              <p className="text-slate-600">
+                พิมพ์เป็น: {shop.receipt.tax_invoice ? 'ใบกำกับภาษีอย่างย่อ (เครื่องที่มีเลขเครื่องแล้ว)' : 'ใบเสร็จรับเงิน'}
+              </p>
+            </>
+          ) : (
+            <p className="text-slate-500">ร้านยังไม่ได้ตั้งค่า VAT บิลจะไม่แยกภาษี</p>
+          )}
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="group-label">เครื่องที่ใช้ขาย</h2>
+        {devices.length === 0 ? (
+          <p className="border-y border-line px-4 py-3 text-sm text-slate-500">
+            ยังไม่มีเครื่อง เครื่องจะขึ้นที่นี่เองหลังเปิดแอพหรือขายบิลแรก
+          </p>
+        ) : (
+          <ul className="rows divide-y divide-line border-y border-line">
+            {devices.map((d) => (
+              <li key={d.tag}>
+                <button
+                  className="flex w-full items-start justify-between px-4 py-3 text-left"
+                  onClick={() => setEditingDevice(d)}
+                >
+                  <div>
+                    <div className="font-semibold">{d.name ?? `เครื่อง ${d.tag}`}</div>
+                    <div className="text-sm text-slate-500">
+                      เลขบิลขึ้นต้น {d.tag} · ใช้ล่าสุด {dateTimeLabel(d.last_seen)}
+                    </div>
+                  </div>
+                  <span className={`text-sm ${d.machine_no ? '' : 'text-slate-400'}`}>
+                    {d.machine_no ? `POS# ${d.machine_no}` : 'ยังไม่มีเลขเครื่อง'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="mt-8 px-4">
         <h2 className="group-label px-0">บัญชีของฉัน</h2>
         <button
@@ -161,8 +228,33 @@ export default function UsersPage() {
           onSaved={async () => {
             setEditingShop(false);
             toast.show('บันทึกข้อมูลร้านแล้ว');
-            const p = await myProfile(true);
-            if (p) setShop({ name: p.store_name, receipt: p.receipt });
+            await reloadShop();
+          }}
+          onError={(msg) => toast.show(msg, 'error')}
+        />
+      )}
+      {editingTax && (
+        <TaxSheet
+          name={shop.name}
+          receipt={shop.receipt}
+          onClose={() => setEditingTax(false)}
+          onSaved={async () => {
+            setEditingTax(false);
+            toast.show('บันทึกการตั้งค่า VAT แล้ว');
+            await reloadShop();
+          }}
+          onError={(msg) => toast.show(msg, 'error')}
+        />
+      )}
+      {editingDevice && (
+        <DeviceSheet
+          device={editingDevice}
+          onClose={() => setEditingDevice(null)}
+          onSaved={async () => {
+            setEditingDevice(null);
+            toast.show('บันทึกเครื่องแล้ว');
+            await refresh();
+            await reloadShop();
           }}
           onError={(msg) => toast.show(msg, 'error')}
         />
@@ -241,6 +333,188 @@ function ShopSheet({
         {field('receipt_phone', 'เบอร์โทร', 40)}
         {field('receipt_footer', 'ข้อความท้ายใบเสร็จ', 200, 'เช่น ขอบคุณที่อุดหนุน')}
         <p className="text-xs text-slate-500">มือถือจะใช้ข้อความใหม่หลังเปิดแอพครั้งถัดไป</p>
+      </div>
+    </Sheet>
+  );
+}
+
+const branchLabel = (b?: string | null) => (!b || b === '00000' ? 'สำนักงานใหญ่' : `สาขาที่ ${b}`);
+
+/** The shop's VAT details. The receipt lines are sent as they are, so they stay. */
+function TaxSheet({
+  name,
+  receipt,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  name: string;
+  receipt?: ReceiptSettings;
+  onClose: () => void;
+  onSaved: () => void;
+  onError: (msg: string) => void;
+}) {
+  const [f, setF] = useState({
+    vat_registered: receipt?.vat_registered ?? false,
+    tax_id: receipt?.tax_id ?? '',
+    branch_no: receipt?.branch_no && receipt.branch_no !== '00000' ? receipt.branch_no : '',
+    vat_rate: String(receipt?.vat_rate ?? 7),
+    tax_invoice: receipt?.tax_invoice ?? false,
+  });
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    const rate = Number(f.vat_rate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 30) return onError('อัตรา VAT ไม่ถูกต้อง');
+    setBusy(true);
+    try {
+      await saveStoreSettings({
+        name,
+        receipt_name: receipt && receipt.name !== name ? receipt.name : null,
+        receipt_address: receipt?.address ?? null,
+        receipt_phone: receipt?.phone ?? null,
+        receipt_footer: receipt?.footer ?? null,
+        vat_registered: f.vat_registered,
+        tax_id: f.tax_id.trim() || null,
+        branch_no: f.branch_no.trim() || null,
+        vat_rate: rate,
+        tax_invoice: f.vat_registered && f.tax_invoice,
+      });
+      onSaved();
+    } catch (e) {
+      onError(errorText(e));
+      setBusy(false);
+    }
+  };
+  const check = (key: 'vat_registered' | 'tax_invoice', label: string, hint: string, disabled = false) => (
+    <label className={`flex items-center justify-between gap-3 py-2.5 ${disabled ? 'opacity-50' : ''}`}>
+      <span>
+        <span className="block">{label}</span>
+        <span className="block text-xs text-slate-500">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        className="h-5 w-5 shrink-0 accent-brand"
+        checked={f[key]}
+        disabled={disabled}
+        onChange={(e) => setF({ ...f, [key]: e.target.checked })}
+      />
+    </label>
+  );
+  return (
+    <Sheet
+      title="ภาษีมูลค่าเพิ่ม (VAT)"
+      onClose={onClose}
+      footer={
+        <button className="btn-primary w-full" disabled={busy} onClick={save}>
+          {busy ? 'กำลังบันทึก…' : 'บันทึก'}
+        </button>
+      }
+    >
+      <div className="space-y-3">
+        {check('vat_registered', 'ร้านจด VAT', 'ราคาขายบนชั้นรวม VAT แล้ว ระบบจะแยกภาษีให้ทุกบิล')}
+        <label className="block text-sm text-slate-600">
+          เลขประจำตัวผู้เสียภาษี 13 หลัก
+          <input
+            className="field mt-1"
+            inputMode="numeric"
+            value={f.tax_id}
+            maxLength={17}
+            onChange={(e) => setF({ ...f, tax_id: e.target.value.replace(/[^0-9-]/g, '') })}
+          />
+        </label>
+        <div className="flex gap-3">
+          <label className="block flex-1 text-sm text-slate-600">
+            เลขสาขา
+            <input
+              className="field mt-1"
+              inputMode="numeric"
+              value={f.branch_no}
+              maxLength={5}
+              placeholder="ว่าง = สำนักงานใหญ่"
+              onChange={(e) => setF({ ...f, branch_no: e.target.value.replace(/\D/g, '') })}
+            />
+          </label>
+          <label className="block w-28 text-sm text-slate-600">
+            อัตรา VAT %
+            <input
+              className="field mt-1"
+              inputMode="decimal"
+              value={f.vat_rate}
+              maxLength={5}
+              onChange={(e) => setF({ ...f, vat_rate: e.target.value.replace(/[^0-9.]/g, '') })}
+            />
+          </label>
+        </div>
+        {check(
+          'tax_invoice',
+          'พิมพ์ใบกำกับภาษีอย่างย่อ',
+          'เปิดเมื่อกรมสรรพากรอนุมัติเครื่อง POS แล้วเท่านั้น และใส่เลขเครื่องให้แต่ละเครื่องด้านล่าง ' +
+            'ถ้ายังไม่เปิด บิลจะพิมพ์เป็นใบเสร็จรับเงิน',
+          !f.vat_registered
+        )}
+        <p className="text-xs text-slate-500">มือถือจะใช้ค่าใหม่หลังเปิดแอพครั้งถัดไป</p>
+      </div>
+    </Sheet>
+  );
+}
+
+/** A selling device: a name to tell it apart and its Revenue Department machine number. */
+function DeviceSheet({
+  device,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  device: PosDevice;
+  onClose: () => void;
+  onSaved: () => void;
+  onError: (msg: string) => void;
+}) {
+  const [name, setName] = useState(device.name ?? '');
+  const [machine, setMachine] = useState(device.machine_no ?? '');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await saveDevice(device.tag, name.trim() || null, machine.trim() || null);
+      onSaved();
+    } catch (e) {
+      onError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title={`เครื่อง ${device.tag}`}
+      onClose={onClose}
+      footer={
+        <button className="btn-primary w-full" disabled={busy} onClick={save}>
+          {busy ? 'กำลังบันทึก…' : 'บันทึก'}
+        </button>
+      }
+    >
+      <div className="space-y-3">
+        <label className="block text-sm text-slate-600">
+          ชื่อเครื่อง
+          <input
+            className="field mt-1"
+            value={name}
+            maxLength={40}
+            placeholder="เช่น แท็บเล็ตหน้าร้าน"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label className="block text-sm text-slate-600">
+          เลขทะเบียนเครื่อง POS (จากกรมสรรพากร)
+          <input
+            className="field mt-1"
+            value={machine}
+            maxLength={30}
+            placeholder="ว่างไว้ถ้ายังไม่ได้รับ"
+            onChange={(e) => setMachine(e.target.value)}
+          />
+        </label>
+        <p className="text-xs text-slate-500">บิลที่เครื่องนี้ขายขึ้นต้นด้วย {device.tag}-</p>
       </div>
     </Sheet>
   );

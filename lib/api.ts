@@ -9,6 +9,7 @@ import type {
   StaffMember,
   StaffPerms,
   MoveReason,
+  PosDevice,
   Product,
   ProductInput,
   ProductSalesRow,
@@ -19,6 +20,8 @@ import type {
   StockMove,
   StockReportRow,
   SummaryRow,
+  TaxInvoice,
+  VatReport,
 } from '@/types/database';
 
 let client: ReturnType<typeof createClient> | null = null;
@@ -100,8 +103,45 @@ export function saveStoreSettings(s: {
   receipt_address: string | null;
   receipt_phone: string | null;
   receipt_footer: string | null;
+  vat_registered?: boolean;
+  vat_rate?: number;
+  tax_id?: string | null;
+  branch_no?: string | null;
+  tax_invoice?: boolean;
 }) {
   return unwrap<void>(db().rpc('save_store_settings', { p: s }));
+}
+
+/** Phones and tablets that sell, with their machine numbers (owner only, v8). */
+export function listDevices(): Promise<PosDevice[]> {
+  return unwrap<PosDevice[]>(db().rpc('device_list'));
+}
+
+export function saveDevice(tag: string, name: string | null, machineNo: string | null): Promise<void> {
+  return unwrap(db().rpc('save_device', { p_tag: tag, p_name: name, p_machine_no: machineNo }));
+}
+
+/** A full tax invoice for one bill (owner only, v8). */
+export function issueTaxInvoice(
+  saleId: number,
+  buyer: { buyer_name: string; buyer_address: string; buyer_tax_id: string | null; buyer_branch: string | null }
+): Promise<TaxInvoice> {
+  return unwrap<TaxInvoice>(db().rpc('issue_tax_invoice', { p_sale_id: saleId, p: buyer }));
+}
+
+export function cancelTaxInvoice(invoiceId: number): Promise<void> {
+  return unwrap(db().rpc('cancel_tax_invoice', { p_invoice_id: invoiceId }));
+}
+
+/** Output tax of the month that holds `day` (YYYY-MM-DD), v8. */
+export async function vatReport(day: string): Promise<VatReport> {
+  const r = await unwrap<VatReport>(db().rpc('vat_report', { p_month: day }));
+  return {
+    ...r,
+    days: r.days.map((d) => num(d, ['bills', 'total', 'exempt', 'base', 'vat'])),
+    totals: num(r.totals, ['bills', 'total', 'exempt', 'base', 'vat']),
+    invoices: r.invoices.map((i) => num(i, ['base', 'vat', 'exempt', 'total'])),
+  };
 }
 
 export function updateStaff(userId: string, change: { display_name?: string; perms?: Partial<StaffPerms> }) {
@@ -176,6 +216,7 @@ export function saveProduct(p: ProductInput): Promise<number> {
       p_low_stock_at: p.low_stock_at,
       p_sku: p.sku,
       p_initial_stock: p.initial_stock,
+      ...(p.vat_exempt === undefined ? {} : { p_vat_exempt: p.vat_exempt }),
     })
   );
 }
@@ -202,7 +243,8 @@ export function voidSale(saleId: number): Promise<void> {
 export async function salesOfDay(day: string): Promise<Sale[]> {
   const rows = await unwrap<Sale[]>(db().rpc('sales_of_day', { p_day: day }));
   return rows.map((s) => ({
-    ...num(s, ['subtotal', 'discount_amount', 'total_amount', 'cost_amount']),
+    ...num(s, ['subtotal', 'discount_amount', 'total_amount', 'cost_amount', 'vat_base', 'vat_amount', 'exempt_amount']),
+    vat_rate: s.vat_rate == null ? null : Number(s.vat_rate),
     sale_items: s.sale_items.map((i) => num(i, ['quantity', 'unit_price', 'unit_cost', 'subtotal'])),
   }));
 }

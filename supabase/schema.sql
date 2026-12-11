@@ -20,6 +20,10 @@
 --   * v7: bills kept on the phone while offline are sent later and always
 --     accepted (check_note tells the owner what to look at); shifts with
 --     cash drawer count.
+--   * v8: VAT. Shelf prices include VAT; each bill keeps its VAT split.
+--     Receipts, or abbreviated tax invoices once the Revenue Department has
+--     approved the shop's POS (a switch in shop settings), and full tax
+--     invoices on request.
 -- =====================================================================
 
 create table if not exists products (
@@ -239,6 +243,82 @@ create index if not exists sales_shift_idx on sales (shift_id);
 -- the count was wrong). Everything else still refuses to go below zero.
 alter table products drop constraint if exists products_stock_quantity_check;
 
+-- =====================================================================
+-- v8: VAT
+-- =====================================================================
+
+-- The shop's tax details. Prices on the shelf include VAT.
+-- tax_invoice: print "ใบกำกับภาษีอย่างย่อ" instead of "ใบเสร็จรับเงิน".
+-- Only once the Revenue Department has approved the shop's POS and given
+-- each selling device a machine number (pos_devices.machine_no).
+alter table stores add column if not exists vat_registered boolean not null default false;
+alter table stores add column if not exists vat_rate       numeric(5,2) not null default 7;
+alter table stores add column if not exists tax_id         text;
+alter table stores add column if not exists branch_no      text not null default '00000';
+alter table stores add column if not exists tax_invoice    boolean not null default false;
+alter table stores drop constraint if exists stores_vat_rate_check;
+alter table stores add constraint stores_vat_rate_check check (vat_rate >= 0 and vat_rate <= 30);
+alter table stores drop constraint if exists stores_tax_id_check;
+alter table stores add constraint stores_tax_id_check check (tax_id ~ '^[0-9]{13}$');
+alter table stores drop constraint if exists stores_branch_no_check;
+alter table stores add constraint stores_branch_no_check check (branch_no ~ '^[0-9]{5}$');
+
+-- Phones and tablets that sell. tag is the first part of their receipt
+-- numbers; machine_no is the number the Revenue Department gives each one.
+create table if not exists pos_devices (
+  store_id   bigint not null references stores (store_id),
+  tag        text not null check (tag ~ '^[A-Z0-9]{2,8}$'),
+  name       text check (length(name) <= 40),
+  machine_no text check (length(machine_no) between 1 and 30),
+  first_seen timestamptz not null default now(),
+  last_seen  timestamptz not null default now(),
+  primary key (store_id, tag)
+);
+alter table pos_devices enable row level security;
+
+-- Goods sold without VAT (e.g. fresh vegetables, eggs, rice).
+alter table products   add column if not exists vat_exempt boolean not null default false;
+alter table sale_items add column if not exists vat_exempt boolean not null default false;
+
+-- Each bill keeps its VAT split as it was sold:
+--   total_amount = vat_base + vat_amount + exempt_amount.
+-- vat_rate is null on bills sold while the shop was not VAT registered
+-- (and on bills from before v8).
+-- doc_kind: what was printed. pos_no: the device's machine number.
+alter table sales add column if not exists vat_rate      numeric(5,2);
+alter table sales add column if not exists vat_base      numeric(12,2) not null default 0;
+alter table sales add column if not exists vat_amount    numeric(12,2) not null default 0;
+alter table sales add column if not exists exempt_amount numeric(12,2) not null default 0;
+alter table sales add column if not exists doc_kind      text not null default 'receipt';
+alter table sales add column if not exists pos_no        text;
+alter table sales drop constraint if exists sales_doc_kind_check;
+alter table sales add constraint sales_doc_kind_check check (doc_kind in ('receipt', 'abb_tax_invoice'));
+alter table sales drop constraint if exists sales_vat_split_check;
+alter table sales add constraint sales_vat_split_check
+  check (vat_rate is null or vat_base + vat_amount + exempt_amount = total_amount);
+
+-- Full tax invoices, made for a customer who asks (name, address, tax ID).
+-- Numbered per shop and year: <year>-<running>, e.g. 2569-00001 (Thai year).
+-- A wrong one is cancelled and a new one made; the cancelled one stays.
+create table if not exists tax_invoices (
+  invoice_id    bigint generated always as identity primary key,
+  store_id      bigint not null references stores (store_id),
+  sale_id       bigint not null references sales (sale_id),
+  invoice_no    text not null,
+  buyer_name    text not null check (length(buyer_name) between 1 and 120),
+  buyer_address text not null check (length(buyer_address) between 1 and 300),
+  buyer_tax_id  text check (buyer_tax_id ~ '^[0-9]{13}$'),
+  buyer_branch  text check (buyer_branch ~ '^[0-9]{5}$'),
+  issued_at     timestamptz not null default now(),
+  issued_by     uuid references auth.users (id) on delete set null,
+  cancelled_at  timestamptz,
+  cancelled_by  uuid references auth.users (id) on delete set null,
+  replaces      bigint references tax_invoices (invoice_id),
+  unique (store_id, invoice_no)
+);
+create unique index if not exists tax_invoices_live_key on tax_invoices (sale_id) where cancelled_at is null;
+alter table tax_invoices enable row level security;
+
 -- The signed-in caller, or an error when they are not an active member of a shop.
 create or replace function private.me() returns staff
 language plpgsql stable security definer set search_path = public as $$
@@ -331,6 +411,44 @@ begin
   return round(p_amount, 2);
 end $$;
 
+-- A 13-digit Thai tax ID (spaces and dashes are dropped), checked with its
+-- check digit so a mistyped number is caught. Empty → null.
+create or replace function private.tax_id(p_text text, p_label text) returns text
+language plpgsql immutable as $$
+declare
+  v   text := regexp_replace(coalesce(p_text, ''), '[\s-]', '', 'g');
+  sum integer := 0;
+begin
+  if v = '' then
+    return null;
+  end if;
+  if v !~ '^[0-9]{13}$' then
+    raise exception '% ต้องเป็นตัวเลข 13 หลัก', p_label;
+  end if;
+  for i in 1..12 loop
+    sum := sum + substr(v, i, 1)::integer * (14 - i);
+  end loop;
+  if (11 - sum % 11) % 10 <> substr(v, 13, 1)::integer then
+    raise exception '% ไม่ถูกต้อง กรุณาตรวจอีกครั้ง', p_label;
+  end if;
+  return v;
+end $$;
+
+-- A 5-digit branch number; empty → 00000 (head office).
+create or replace function private.branch_no(p_text text, p_label text) returns text
+language plpgsql immutable as $$
+declare
+  v text := trim(coalesce(p_text, ''));
+begin
+  if v = '' then
+    return '00000';
+  end if;
+  if v !~ '^[0-9]{1,5}$' then
+    raise exception '% ต้องเป็นตัวเลขไม่เกิน 5 หลัก', p_label;
+  end if;
+  return lpad(v, 5, '0');
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Rate limit: runs before every API request (PostgREST pre-request).
 -- Counts requests per signed-in user and per IP address per minute.
@@ -411,7 +529,7 @@ declare
 begin
   foreach r in array array['anon', 'authenticated'] loop
     if exists (select 1 from pg_roles where rolname = r) then
-      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves from %I', r);
+      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices from %I', r);
       execute format('revoke all on all sequences in schema public from %I', r);
       execute format('revoke all on schema private from %I', r);
     end if;
@@ -435,7 +553,14 @@ language sql stable security definer set search_path = public as $$
     'store_name', st.name,
     'receipt', jsonb_build_object(
       'name', coalesce(st.receipt_name, st.name), 'address', st.receipt_address,
-      'phone', st.receipt_phone, 'footer', st.receipt_footer
+      'phone', st.receipt_phone, 'footer', st.receipt_footer,
+      'vat_registered', st.vat_registered, 'vat_rate', st.vat_rate,
+      'tax_id', st.tax_id, 'branch_no', st.branch_no, 'tax_invoice', st.tax_invoice,
+      -- machine number of each selling device, by receipt tag
+      'machines', coalesce((
+        select jsonb_object_agg(d.tag, d.machine_no) from pos_devices d
+        where d.store_id = st.store_id and d.machine_no is not null
+      ), '{}'::jsonb)
     ),
     'can_void', private.allowed(s, 'void'),
     'can_receive', private.allowed(s, 'receive'),
@@ -528,12 +653,14 @@ begin
   end if;
 end $$;
 
--- save_store_settings: the shop's name and what its receipts say (owner only).
+-- save_store_settings: the shop's name, what its receipts say and its tax
+-- details (owner only). Tax keys left out of p stay as they are.
 create or replace function save_store_settings(p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  v_me   staff := private.need('owner');
-  v_name text := private.clean(p->>'name', 80, 'ชื่อร้าน');
+  v_me    staff := private.need('owner');
+  v_name  text := private.clean(p->>'name', 80, 'ชื่อร้าน');
+  v_store stores;
 begin
   if v_name is null then
     raise exception 'กรุณาใส่ชื่อร้าน';
@@ -544,7 +671,84 @@ begin
     receipt_address = private.clean(p->>'receipt_address', 200, 'ที่อยู่'),
     receipt_phone   = private.clean(p->>'receipt_phone', 40, 'เบอร์โทร'),
     receipt_footer  = private.clean(p->>'receipt_footer', 200, 'ข้อความท้ายใบเสร็จ')
+  where store_id = v_me.store_id
+  returning * into v_store;
+
+  if p ? 'tax_id' then
+    v_store.tax_id := private.tax_id(p->>'tax_id', 'เลขประจำตัวผู้เสียภาษี');
+  end if;
+  if p ? 'branch_no' then
+    v_store.branch_no := private.branch_no(p->>'branch_no', 'เลขสาขา');
+  end if;
+  if p ? 'vat_rate' then
+    v_store.vat_rate := private.check_money((p->>'vat_rate')::numeric, 'อัตรา VAT');
+    if v_store.vat_rate > 30 then
+      raise exception 'อัตรา VAT ไม่ถูกต้อง';
+    end if;
+  end if;
+  if p ? 'vat_registered' then
+    v_store.vat_registered := coalesce((p->>'vat_registered')::boolean, false);
+  end if;
+  if p ? 'tax_invoice' then
+    v_store.tax_invoice := coalesce((p->>'tax_invoice')::boolean, false);
+  end if;
+  if v_store.vat_registered and v_store.tax_id is null then
+    raise exception 'ร้านที่จด VAT ต้องใส่เลขประจำตัวผู้เสียภาษี';
+  end if;
+  if v_store.tax_invoice and not v_store.vat_registered then
+    raise exception 'ต้องเปิด "ร้านจด VAT" ก่อนพิมพ์ใบกำกับภาษีอย่างย่อ';
+  end if;
+  update stores set
+    tax_id = v_store.tax_id, branch_no = v_store.branch_no, vat_rate = v_store.vat_rate,
+    vat_registered = v_store.vat_registered, tax_invoice = v_store.tax_invoice
   where store_id = v_me.store_id;
+end $$;
+
+-- register_device: a phone says "I sell here" so the owner can give it a
+-- name and its machine number. Returns its machine number (or null).
+create or replace function register_device(p_tag text) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me  staff := private.need('sell');
+  v_no  text;
+begin
+  if p_tag is null or p_tag !~ '^[A-Z0-9]{2,8}$' then
+    raise exception 'รหัสเครื่องไม่ถูกต้อง';
+  end if;
+  insert into pos_devices (store_id, tag) values (v_me.store_id, p_tag)
+  on conflict (store_id, tag) do update set last_seen = now()
+  returning machine_no into v_no;
+  return v_no;
+end $$;
+
+-- device_list: the shop's selling devices (owner only).
+create or replace function device_list() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me staff := private.need('owner');
+begin
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'tag', d.tag, 'name', d.name, 'machine_no', d.machine_no,
+      'first_seen', d.first_seen, 'last_seen', d.last_seen
+    ) order by d.first_seen)
+    from pos_devices d where d.store_id = v_me.store_id
+  ), '[]'::jsonb);
+end $$;
+
+-- save_device: the owner names a device and sets its machine number.
+create or replace function save_device(p_tag text, p_name text, p_machine_no text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me staff := private.need('owner');
+begin
+  update pos_devices set
+    name       = private.clean(p_name, 40, 'ชื่อเครื่อง'),
+    machine_no = private.clean(p_machine_no, 30, 'เลขเครื่อง')
+  where store_id = v_me.store_id and tag = p_tag;
+  if not found then
+    raise exception 'ไม่พบเครื่องนี้';
+  end if;
 end $$;
 
 -- =====================================================================
@@ -568,7 +772,8 @@ returns table (
   image_url      text,
   is_active      boolean,
   created_at     timestamptz,
-  updated_at     timestamptz
+  updated_at     timestamptz,
+  vat_exempt     boolean
 )
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -581,7 +786,8 @@ begin
   return query
     select p.product_id, p.sku, p.name, p.category, p.unit, p.price,
            case when v_see_cost then p.cost_price else 0 end,
-           p.stock_quantity, p.low_stock_at, p.image_url, p.is_active, p.created_at, p.updated_at
+           p.stock_quantity, p.low_stock_at, p.image_url, p.is_active, p.created_at, p.updated_at,
+           p.vat_exempt
     from products p
     where p.store_id = v_me.store_id and p.is_active = coalesce(p_active, true)
     order by p.name;
@@ -589,6 +795,8 @@ end $$;
 
 -- save_product: add (p_product_id null) or edit a product.
 -- Stock is set only when adding; afterwards use receive_stock/adjust_stock.
+-- p_vat_exempt null keeps what the product had (older apps do not send it).
+drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric);
 create or replace function save_product(
   p_product_id   bigint,
   p_name         text,
@@ -598,7 +806,8 @@ create or replace function save_product(
   p_cost_price   numeric,
   p_low_stock_at numeric default 5,
   p_sku          text default null,
-  p_initial_stock numeric default 0
+  p_initial_stock numeric default 0,
+  p_vat_exempt   boolean default null
 ) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare
@@ -619,8 +828,10 @@ begin
     raise exception 'หน่วยไม่ถูกต้อง';
   end if;
   if p_product_id is null then
-    insert into products (store_id, sku, name, category, unit, price, cost_price, low_stock_at, stock_quantity)
-    values (v_me.store_id, v_sku, v_name, v_cat, p_unit, v_price, v_cost, v_low, v_init)
+    insert into products (store_id, sku, name, category, unit, price, cost_price, low_stock_at, stock_quantity,
+                          vat_exempt)
+    values (v_me.store_id, v_sku, v_name, v_cat, p_unit, v_price, v_cost, v_low, v_init,
+            coalesce(p_vat_exempt, false))
     returning product_id into v_id;
     if v_init <> 0 then
       insert into stock_movements (store_id, product_id, change, reason, balance, unit_cost, created_by)
@@ -629,7 +840,8 @@ begin
   else
     update products set
       sku = v_sku, name = v_name, category = v_cat, unit = p_unit,
-      price = v_price, cost_price = v_cost, low_stock_at = v_low, updated_at = now()
+      price = v_price, cost_price = v_cost, low_stock_at = v_low,
+      vat_exempt = coalesce(p_vat_exempt, vat_exempt), updated_at = now()
     where product_id = p_product_id and store_id = v_me.store_id
     returning product_id into v_id;
     if v_id is null then
@@ -880,6 +1092,18 @@ end $$;
 -- Selling
 -- =====================================================================
 
+-- The live full tax invoice of a bill, or null.
+create or replace function private.tax_invoice_json(p_sale_id bigint) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'invoice_id', t.invoice_id, 'invoice_no', t.invoice_no, 'issued_at', t.issued_at,
+    'buyer_name', t.buyer_name, 'buyer_address', t.buyer_address,
+    'buyer_tax_id', t.buyer_tax_id, 'buyer_branch', t.buyer_branch,
+    'replaces_no', (select r.invoice_no from tax_invoices r where r.invoice_id = t.replaces)
+  )
+  from tax_invoices t where t.sale_id = p_sale_id and t.cancelled_at is null;
+$$;
+
 -- One bill as the receipt shows it (no cost prices).
 create or replace function private.receipt_json(p_sale_id bigint) returns jsonb
 language sql stable security definer set search_path = public as $$
@@ -889,10 +1113,14 @@ language sql stable security definer set search_path = public as $$
     'total_amount', s.total_amount, 'cash_amount', s.cash_amount, 'transfer_amount', s.transfer_amount,
     'cash_received', s.cash_received, 'status', s.status, 'created_by_name', cb.display_name,
     'offline', s.offline, 'check_note', s.check_note,
+    'vat_rate', s.vat_rate, 'vat_base', s.vat_base, 'vat_amount', s.vat_amount,
+    'exempt_amount', s.exempt_amount, 'doc_kind', s.doc_kind, 'pos_no', s.pos_no,
+    'tax_invoice', private.tax_invoice_json(s.sale_id),
     'sale_items', coalesce((
       select jsonb_agg(jsonb_build_object(
         'sale_item_id', i.sale_item_id, 'product_id', i.product_id, 'product_name', i.product_name,
-        'unit', i.unit, 'quantity', i.quantity, 'unit_price', i.unit_price, 'subtotal', i.subtotal
+        'unit', i.unit, 'quantity', i.quantity, 'unit_price', i.unit_price, 'subtotal', i.subtotal,
+        'vat_exempt', i.vat_exempt
       ) order by i.sale_item_id)
       from sale_items i where i.sale_id = s.sale_id
     ), '[]'::jsonb)
@@ -941,6 +1169,11 @@ declare
   v_shift    bigint;
   v_price    numeric;
   v_notes    text[] := '{}';
+  v_store    stores;
+  v_machine  text;
+  v_exsub    numeric := 0;
+  v_exempt   numeric := 0;
+  v_vat      numeric := 0;
 begin
   if jsonb_typeof(p_sale) is distinct from 'object' then
     raise exception 'ข้อมูลการขายไม่ถูกต้อง';
@@ -983,6 +1216,13 @@ begin
   if p_sale->>'shift_id' is not null then
     select shift_id into v_shift from shifts
     where client_id = (p_sale->>'shift_id')::uuid and store_id = v_me.store_id;
+  end if;
+  select * into v_store from stores where store_id = v_me.store_id;
+  -- The device that sold it is the first part of the receipt number.
+  if v_receipt is not null then
+    insert into pos_devices (store_id, tag) values (v_me.store_id, split_part(v_receipt, '-', 1))
+    on conflict (store_id, tag) do update set last_seen = now()
+    returning machine_no into v_machine;
   end if;
 
   insert into sales (store_id, payment_method, subtotal, discount_amount, total_amount, cost_amount,
@@ -1028,10 +1268,14 @@ begin
     v_line := round(v_price * v_item.quantity, 2);
     v_subtotal := v_subtotal + v_line;
     v_cost := v_cost + round(v_prod.cost_price * v_item.quantity, 2);
+    if v_prod.vat_exempt then
+      v_exsub := v_exsub + v_line;
+    end if;
 
-    insert into sale_items (store_id, sale_id, product_id, product_name, unit, quantity, unit_price, unit_cost, subtotal)
+    insert into sale_items (store_id, sale_id, product_id, product_name, unit, quantity, unit_price, unit_cost,
+                            subtotal, vat_exempt)
     values (v_me.store_id, v_sale_id, v_prod.product_id, v_prod.name, v_prod.unit, v_item.quantity,
-            v_price, v_prod.cost_price, v_line);
+            v_price, v_prod.cost_price, v_line, v_prod.vat_exempt);
 
     update products set stock_quantity = stock_quantity - v_item.quantity, updated_at = now()
     where product_id = v_prod.product_id;
@@ -1064,7 +1308,23 @@ begin
     raise exception 'เงินสดที่รับมาไม่พอ (ต้องได้ %)', v_total - v_transfer;
   end if;
 
+  -- VAT: the bill discount is shared between exempt and other goods by
+  -- their value; VAT is taken out of the rest (prices include VAT).
+  if v_store.vat_registered then
+    if v_subtotal > 0 then
+      v_exempt := v_exsub - round(v_discount * v_exsub / v_subtotal, 2);
+    end if;
+    v_vat := round((v_total - v_exempt) * v_store.vat_rate / (100 + v_store.vat_rate), 2);
+  end if;
+
   update sales set
+    vat_rate = case when v_store.vat_registered then v_store.vat_rate end,
+    vat_base = case when v_store.vat_registered then v_total - v_exempt - v_vat else 0 end,
+    vat_amount = v_vat,
+    exempt_amount = v_exempt,
+    doc_kind = case when v_store.vat_registered and v_store.tax_invoice and v_store.tax_id is not null
+                         and v_machine is not null then 'abb_tax_invoice' else 'receipt' end,
+    pos_no = v_machine,
     subtotal = v_subtotal,
     discount_amount = v_discount,
     total_amount = v_total,
@@ -1250,6 +1510,9 @@ begin
   if v_status = 'voided' then
     raise exception 'รายการนี้ถูกยกเลิกไปแล้ว';
   end if;
+  if exists (select 1 from tax_invoices where sale_id = p_sale_id and cancelled_at is null) then
+    raise exception 'บิลนี้ออกใบกำกับภาษีเต็มรูปแล้ว ยกเลิกใบกำกับภาษีก่อน';
+  end if;
 
   for v_item in
     select product_id, sum(quantity) as quantity, max(unit_cost) as unit_cost from sale_items
@@ -1282,11 +1545,15 @@ begin
         'subtotal', s.subtotal, 'discount_amount', s.discount_amount, 'total_amount', s.total_amount,
         'cost_amount', s.cost_amount, 'status', s.status, 'voided_at', s.voided_at,
         'created_by_name', cb.display_name, 'voided_by_name', vb.display_name,
+        'vat_rate', s.vat_rate, 'vat_base', s.vat_base, 'vat_amount', s.vat_amount,
+        'exempt_amount', s.exempt_amount, 'doc_kind', s.doc_kind, 'pos_no', s.pos_no,
+        'tax_invoice', private.tax_invoice_json(s.sale_id),
         'sale_items', coalesce((
           select jsonb_agg(jsonb_build_object(
             'sale_item_id', i.sale_item_id, 'sale_id', i.sale_id, 'product_id', i.product_id,
             'product_name', i.product_name, 'unit', i.unit, 'quantity', i.quantity,
-            'unit_price', i.unit_price, 'unit_cost', i.unit_cost, 'subtotal', i.subtotal
+            'unit_price', i.unit_price, 'unit_cost', i.unit_cost, 'subtotal', i.subtotal,
+            'vat_exempt', i.vat_exempt
           ) order by i.sale_item_id)
           from sale_items i where i.sale_id = s.sale_id
         ), '[]'::jsonb)
@@ -1314,6 +1581,128 @@ begin
       and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
   ), '[]'::jsonb);
+end $$;
+
+-- issue_tax_invoice: a full tax invoice for one bill, for a customer who
+-- asks. p: {"buyer_name", "buyer_address", "buyer_tax_id", "buyer_branch"}.
+-- A bill has at most one live invoice; to fix one, cancel it and issue again.
+create or replace function issue_tax_invoice(p_sale_id bigint, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me     staff := private.need('owner');
+  v_store  stores;
+  v_sale   sales;
+  v_name   text := private.clean(p->>'buyer_name', 120, 'ชื่อผู้ซื้อ');
+  v_addr   text := private.clean(p->>'buyer_address', 300, 'ที่อยู่ผู้ซื้อ');
+  v_taxid  text := private.tax_id(p->>'buyer_tax_id', 'เลขประจำตัวผู้เสียภาษีของผู้ซื้อ');
+  v_branch text;
+  v_year   text;
+  v_next   integer;
+  v_id     bigint;
+begin
+  -- One at a time per shop, so numbers never repeat or skip.
+  select * into v_store from stores where store_id = v_me.store_id for update;
+  if not v_store.vat_registered or v_store.tax_id is null then
+    raise exception 'ร้านยังไม่ได้ตั้งค่า VAT';
+  end if;
+  select * into v_sale from sales where sale_id = p_sale_id and store_id = v_me.store_id;
+  if not found then
+    raise exception 'ไม่พบรายการขาย';
+  end if;
+  if v_sale.status <> 'completed' then
+    raise exception 'บิลนี้ถูกยกเลิกแล้ว';
+  end if;
+  if v_sale.vat_rate is null then
+    raise exception 'บิลนี้ขายก่อนเปิด VAT ออกใบกำกับภาษีไม่ได้';
+  end if;
+  if v_name is null or v_addr is null then
+    raise exception 'กรุณาใส่ชื่อและที่อยู่ผู้ซื้อ';
+  end if;
+  if v_taxid is not null then
+    v_branch := private.branch_no(p->>'buyer_branch', 'เลขสาขาผู้ซื้อ');
+  end if;
+  if exists (select 1 from tax_invoices where sale_id = p_sale_id and cancelled_at is null) then
+    raise exception 'บิลนี้มีใบกำกับภาษีแล้ว';
+  end if;
+
+  v_year := (extract(year from now() at time zone 'Asia/Bangkok')::integer + 543)::text;
+  select coalesce(max(split_part(invoice_no, '-', 2)::integer), 0) + 1 into v_next
+  from tax_invoices where store_id = v_me.store_id and invoice_no like v_year || '-%';
+
+  insert into tax_invoices (store_id, sale_id, invoice_no, buyer_name, buyer_address, buyer_tax_id, buyer_branch,
+                            issued_by, replaces)
+  values (v_me.store_id, p_sale_id, v_year || '-' || lpad(v_next::text, 5, '0'), v_name, v_addr, v_taxid, v_branch,
+          v_me.user_id,
+          (select max(invoice_id) from tax_invoices where sale_id = p_sale_id and cancelled_at is not null))
+  returning invoice_id into v_id;
+  return private.tax_invoice_json(p_sale_id);
+end $$;
+
+-- cancel_tax_invoice: a wrong full tax invoice is cancelled (kept on file).
+create or replace function cancel_tax_invoice(p_invoice_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me staff := private.need('owner');
+begin
+  update tax_invoices set cancelled_at = now(), cancelled_by = v_me.user_id
+  where invoice_id = p_invoice_id and store_id = v_me.store_id and cancelled_at is null;
+  if not found then
+    raise exception 'ไม่พบใบกำกับภาษี หรือยกเลิกไปแล้ว';
+  end if;
+end $$;
+
+-- vat_report: output tax of one month (for the monthly VAT return, ภ.พ.30),
+-- per Thai day, plus the full tax invoices issued that month.
+create or replace function vat_report(p_month date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('reports');
+  v_from  date := date_trunc('month', p_month)::date;
+  v_to    date := (date_trunc('month', p_month) + interval '1 month')::date;
+  v_start timestamptz := v_from::timestamp at time zone 'Asia/Bangkok';
+  v_end   timestamptz := v_to::timestamp at time zone 'Asia/Bangkok';
+begin
+  return jsonb_build_object(
+    'month', v_from,
+    'days', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'day', d.day, 'bills', d.bills, 'total', d.total, 'exempt', d.exempt, 'base', d.base, 'vat', d.vat
+      ) order by d.day)
+      from (
+        select (s.sale_date at time zone 'Asia/Bangkok')::date as day, count(*) as bills,
+               sum(s.total_amount) as total, sum(s.exempt_amount) as exempt,
+               sum(s.vat_base) as base, sum(s.vat_amount) as vat
+        from sales s
+        where s.store_id = v_me.store_id and s.status = 'completed' and s.vat_rate is not null
+          and s.sale_date >= v_start and s.sale_date < v_end
+        group by 1
+      ) d
+    ), '[]'::jsonb),
+    'totals', (
+      select jsonb_build_object(
+        'bills', count(*), 'total', coalesce(sum(s.total_amount), 0), 'exempt', coalesce(sum(s.exempt_amount), 0),
+        'base', coalesce(sum(s.vat_base), 0), 'vat', coalesce(sum(s.vat_amount), 0)
+      )
+      from sales s
+      where s.store_id = v_me.store_id and s.status = 'completed' and s.vat_rate is not null
+        and s.sale_date >= v_start and s.sale_date < v_end
+    ),
+    -- bills sold while VAT was off (not in the totals above)
+    'no_vat_bills', (
+      select count(*) from sales s
+      where s.store_id = v_me.store_id and s.status = 'completed' and s.vat_rate is null
+        and s.sale_date >= v_start and s.sale_date < v_end
+    ),
+    'invoices', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'invoice_no', t.invoice_no, 'issued_at', t.issued_at, 'receipt_no', s.receipt_no, 'sale_id', s.sale_id,
+        'buyer_name', t.buyer_name, 'buyer_tax_id', t.buyer_tax_id, 'base', s.vat_base, 'vat', s.vat_amount,
+        'exempt', s.exempt_amount, 'total', s.total_amount, 'cancelled', t.cancelled_at is not null
+      ) order by t.invoice_no)
+      from tax_invoices t join sales s on s.sale_id = t.sale_id
+      where t.store_id = v_me.store_id and t.issued_at >= v_start and t.issued_at < v_end
+    ), '[]'::jsonb)
+  );
 end $$;
 
 -- =====================================================================
@@ -1520,6 +1909,8 @@ begin
                         'set_product_image', 'receive_stock', 'receive_stock_batch', 'adjust_stock',
                         'remove_stock', 'list_moves', 'product_moves', 'process_checkout', 'void_sale',
                         'checkout_sale', 'save_store_settings', 'receipts_of_day',
+                        'register_device', 'device_list', 'save_device', 'issue_tax_invoice',
+                        'cancel_tax_invoice', 'vat_report',
                         'shift_open', 'shift_cash', 'shift_close', 'shifts_of_day',
                         'sales_of_day', 'income_summary', 'stock_report', 'product_sales')
   loop
@@ -1559,7 +1950,7 @@ begin
     grant execute on function staff_list() to authenticated;
     grant execute on function staff_update(uuid, text, jsonb, boolean) to authenticated;
     grant execute on function list_products(boolean) to authenticated;
-    grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric) to authenticated;
+    grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean) to authenticated;
     grant execute on function archive_product(bigint) to authenticated;
     grant execute on function restore_product(bigint) to authenticated;
     grant execute on function rename_category(text, text) to authenticated;
@@ -1574,6 +1965,12 @@ begin
     grant execute on function checkout_sale(jsonb) to authenticated;
     grant execute on function save_store_settings(jsonb) to authenticated;
     grant execute on function receipts_of_day(date) to authenticated;
+    grant execute on function register_device(text) to authenticated;
+    grant execute on function device_list() to authenticated;
+    grant execute on function save_device(text, text, text) to authenticated;
+    grant execute on function issue_tax_invoice(bigint, jsonb) to authenticated;
+    grant execute on function cancel_tax_invoice(bigint) to authenticated;
+    grant execute on function vat_report(date) to authenticated;
     grant execute on function shift_open(jsonb) to authenticated;
     grant execute on function shift_cash(jsonb) to authenticated;
     grant execute on function shift_close(jsonb) to authenticated;

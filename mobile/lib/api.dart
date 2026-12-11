@@ -2,6 +2,7 @@
 // Every write goes through the SQL functions in supabase/schema.sql, so the
 // app and the website keep the same rules for stock and money.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -49,6 +50,7 @@ bool get signedIn => hasSession;
 Future<Profile?> loadProfile() async {
   final r = await rpc('my_profile');
   me = r is Map<String, dynamic> ? Profile.fromJson(r) : null;
+  if (me != null) unawaited(registerDevice());
   return me;
 }
 
@@ -151,6 +153,7 @@ Future<int> saveProduct({
   required double lowAt,
   String? sku,
   double initialStock = 0,
+  bool? vatExempt,
 }) async {
   final r = await rpc('save_product', {
     'p_product_id': id,
@@ -162,6 +165,7 @@ Future<int> saveProduct({
     'p_low_stock_at': lowAt,
     'p_sku': sku,
     'p_initial_stock': initialStock,
+    'p_vat_exempt': ?vatExempt,
   });
   return i(r);
 }
@@ -197,6 +201,14 @@ Future<String> deviceTag() async {
     await prefs.setString(_deviceTagKey, tag);
   }
   return tag;
+}
+
+/// Tells the shop this phone sells, so the owner can give it its machine
+/// number on the website. Best effort: selling works without it.
+Future<void> registerDevice() async {
+  try {
+    await rpc('register_device', {'p_tag': await deviceTag()});
+  } catch (_) {}
 }
 
 /// Next receipt number of this phone, e.g. K7Q2-000124. A number is used up

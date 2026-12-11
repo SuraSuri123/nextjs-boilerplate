@@ -10,6 +10,8 @@ do $$ begin
   perform staff_list();
   perform sales_of_day(current_date);
   perform receipts_of_day(current_date);
+  perform device_list();
+  perform vat_report(current_date);
   perform shifts_of_day(current_date);
   perform * from income_summary(current_date - 30, current_date, 'day');
   perform list_moves(current_date - 30, current_date);

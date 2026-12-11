@@ -19,6 +19,8 @@ export interface Product {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  /** Sold without VAT (v8). */
+  vat_exempt?: boolean;
 }
 
 export interface SaleItem {
@@ -31,6 +33,7 @@ export interface SaleItem {
   unit_price: number;
   unit_cost: number;
   subtotal: number;
+  vat_exempt?: boolean;
 }
 
 export interface Sale {
@@ -51,7 +54,57 @@ export interface Sale {
   voided_by_name?: string | null;
   offline?: boolean;
   check_note?: string | null;
+  /** VAT split (v8): total = vat_base + vat_amount + exempt_amount. Null rate = sold without VAT. */
+  vat_rate?: number | null;
+  vat_base?: number;
+  vat_amount?: number;
+  exempt_amount?: number;
+  doc_kind?: 'receipt' | 'abb_tax_invoice';
+  pos_no?: string | null;
+  tax_invoice?: TaxInvoice | null;
   sale_items: SaleItem[];
+}
+
+/** A full tax invoice made for a customer who asked (v8). */
+export interface TaxInvoice {
+  invoice_id: number;
+  invoice_no: string;
+  issued_at: string;
+  buyer_name: string;
+  buyer_address: string;
+  buyer_tax_id: string | null;
+  buyer_branch: string | null;
+  replaces_no: string | null;
+}
+
+/** A phone or tablet that sells (v8). */
+export interface PosDevice {
+  tag: string;
+  name: string | null;
+  machine_no: string | null;
+  first_seen: string;
+  last_seen: string;
+}
+
+/** Output tax of one month (v8), for the monthly VAT return. */
+export interface VatReport {
+  month: string;
+  days: { day: string; bills: number; total: number; exempt: number; base: number; vat: number }[];
+  totals: { bills: number; total: number; exempt: number; base: number; vat: number };
+  no_vat_bills: number;
+  invoices: {
+    invoice_no: string;
+    issued_at: string;
+    receipt_no: string | null;
+    sale_id: number;
+    buyer_name: string;
+    buyer_tax_id: string | null;
+    base: number;
+    vat: number;
+    exempt: number;
+    total: number;
+    cancelled: boolean;
+  }[];
 }
 
 /** One cash-drawer shift from the app (v7). */
@@ -95,6 +148,8 @@ export interface ProductInput {
   low_stock_at: number;
   sku: string | null;
   initial_stock: number;
+  /** Undefined keeps what the product had. */
+  vat_exempt?: boolean;
 }
 
 export type MoveReason = 'sale' | 'void' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
@@ -177,6 +232,12 @@ export interface ReceiptSettings {
   address: string | null;
   phone: string | null;
   footer: string | null;
+  vat_registered?: boolean;
+  vat_rate?: number;
+  tax_id?: string | null;
+  branch_no?: string;
+  tax_invoice?: boolean;
+  machines?: Record<string, string>;
 }
 
 export interface StaffMember extends StaffPerms {

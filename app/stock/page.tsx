@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useProfile } from '@/components/AuthGate';
 import BatchReceive from '@/components/BatchReceive';
 import ImagePicker from '@/components/ImagePicker';
 import ProductImage from '@/components/ProductImage';
@@ -591,6 +592,8 @@ function ProductForm({
     sku: product?.sku ?? '',
     initial_stock: '',
   });
+  const vatShop = useProfile().receipt?.vat_registered === true;
+  const [vatExempt, setVatExempt] = useState(product?.vat_exempt ?? false);
   const [busy, setBusy] = useState(false);
   const [photo, setPhoto] = useState<{ blob: Blob; preview: string } | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -614,6 +617,8 @@ function ProductForm({
         low_stock_at: parseFloat(f.low_stock_at) || 0,
         sku: f.sku || null,
         initial_stock: parseFloat(f.initial_stock) || 0,
+        // only shops with VAT see the box; others leave the flag as it is
+        vat_exempt: vatShop ? vatExempt : undefined,
       });
       if (photo) {
         try {
@@ -689,6 +694,17 @@ function ProductForm({
           <input value={f.sku} onChange={set('sku')} placeholder="ไม่บังคับ" className="field mt-1" />
         </label>
       </div>
+      {vatShop && (
+        <label className="flex items-center gap-3 py-1 text-sm">
+          <input
+            type="checkbox"
+            className="h-5 w-5 accent-brand"
+            checked={vatExempt}
+            onChange={(e) => setVatExempt(e.target.checked)}
+          />
+          สินค้ายกเว้น VAT (เช่น ผักสด ไข่ ข้าวสาร)
+        </label>
+      )}
       <button type="submit" disabled={busy} className="btn-primary w-full">
         {busy ? 'กำลังบันทึก…' : 'บันทึก'}
       </button>

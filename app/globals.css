@@ -73,3 +73,27 @@ input[type="number"]::-webkit-outer-spin-button {
 @utility group-label {
   @apply px-4 pb-1 pt-4 text-xs font-semibold tracking-wide text-slate-500;
 }
+
+/* Printing a tax invoice: only the invoice, on plain paper. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    max-width: none;
+  }
+  .print-host {
+    position: static;
+    overflow: visible;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
