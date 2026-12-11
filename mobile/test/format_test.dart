@@ -69,4 +69,34 @@ void main() {
     expect(back.height, 360);
     expect(back.getPixel(10, 10).r, greaterThan(240)); // white, not black
   });
+
+  test('a bill reads as a receipt: number, split payment, change', () {
+    final s = Sale.fromJson({
+      'sale_id': 9,
+      'sale_date': '2026-12-11T06:39:00+00:00',
+      'receipt_no': 'K7Q2-000012',
+      'payment_method': 'mixed',
+      'subtotal': '130.00',
+      'discount_amount': 2,
+      'total_amount': '128.00',
+      'cash_amount': 78,
+      'transfer_amount': '50.00',
+      'cash_received': 100,
+      'sale_items': [
+        {
+          'sale_item_id': 1,
+          'product_name': 'ข้าวสาร',
+          'unit': 'kg',
+          'quantity': '1.5',
+          'unit_price': 42,
+          'subtotal': 63,
+        },
+      ],
+    });
+    expect(s.number, 'K7Q2-000012');
+    expect(s.cash + s.transfer, s.total);
+    expect(s.change, 22);
+    expect(s.items.single.unitPrice, 42);
+    expect(Sale.fromJson({'sale_id': 3, 'sale_date': '2026-12-11T06:39:00Z'}).number, '#3');
+  });
 }

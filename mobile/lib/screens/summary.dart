@@ -235,7 +235,8 @@ class _DayViewState extends State<_DayView> {
                 Expanded(
                   child: Text.rich(
                     TextSpan(
-                      text: '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}',
+                      text:
+                          '${s.number} · ${timeLabel(s.date)} · ${s.payment == 'mixed' ? 'สด ${baht(s.cash)} + โอน ${baht(s.transfer)}' : paymentLabels[s.payment] ?? s.payment}',
                       children: [
                         if (s.voided)
                           const TextSpan(

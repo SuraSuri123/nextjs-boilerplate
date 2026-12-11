@@ -143,6 +143,44 @@ alter table sales           add column if not exists created_by uuid references 
 alter table sales           add column if not exists voided_by  uuid references auth.users (id) on delete set null;
 alter table stock_movements add column if not exists created_by uuid references auth.users (id) on delete set null;
 
+-- =====================================================================
+-- v6: receipts and split payment
+-- =====================================================================
+
+-- What the shop prints at the top and bottom of a receipt.
+alter table stores add column if not exists receipt_name    text;
+alter table stores add column if not exists receipt_address text;
+alter table stores add column if not exists receipt_phone   text;
+alter table stores add column if not exists receipt_footer  text;
+
+-- A bill can be paid partly in cash and partly by transfer.
+-- payment_method: cash, transfer, or mixed (both).
+alter table sales add column if not exists cash_amount     numeric(12,2);
+alter table sales add column if not exists transfer_amount numeric(12,2);
+update sales set
+  cash_amount     = case when payment_method = 'cash' then total_amount else 0 end,
+  transfer_amount = case when payment_method = 'transfer' then total_amount else 0 end
+where cash_amount is null or transfer_amount is null;
+alter table sales alter column cash_amount set default 0;
+alter table sales alter column cash_amount set not null;
+alter table sales alter column transfer_amount set default 0;
+alter table sales alter column transfer_amount set not null;
+alter table sales drop constraint if exists sales_payment_method_check;
+alter table sales add constraint sales_payment_method_check check (payment_method in ('cash', 'transfer', 'mixed'));
+alter table sales drop constraint if exists sales_payment_split_check;
+alter table sales add constraint sales_payment_split_check
+  check (cash_amount >= 0 and transfer_amount >= 0 and cash_amount + transfer_amount = total_amount);
+
+-- Money the customer handed over (for the change line on the receipt).
+alter table sales add column if not exists cash_received numeric(12,2);
+
+-- Receipt number from the phone: <phone tag>-<running number>, e.g. K7Q2-000123.
+-- client_id: the phone's own id for the bill; sending it twice saves it once.
+alter table sales add column if not exists receipt_no text;
+alter table sales add column if not exists client_id  uuid;
+create unique index if not exists sales_store_receipt_key on sales (store_id, receipt_no) where receipt_no is not null;
+create unique index if not exists sales_client_key on sales (client_id) where client_id is not null;
+
 -- The signed-in caller, or an error when they are not an active member of a shop.
 create or replace function private.me() returns staff
 language plpgsql stable security definer set search_path = public as $$
@@ -332,6 +370,10 @@ language sql stable security definer set search_path = public as $$
     'role', s.role,
     'store_id', s.store_id,
     'store_name', st.name,
+    'receipt', jsonb_build_object(
+      'name', coalesce(st.receipt_name, st.name), 'address', st.receipt_address,
+      'phone', st.receipt_phone, 'footer', st.receipt_footer
+    ),
     'can_void', private.allowed(s, 'void'),
     'can_receive', private.allowed(s, 'receive'),
     'can_adjust', private.allowed(s, 'adjust'),
@@ -421,6 +463,25 @@ begin
                      updated_at = now()
     where user_id = v_me.user_id;
   end if;
+end $$;
+
+-- save_store_settings: the shop's name and what its receipts say (owner only).
+create or replace function save_store_settings(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me   staff := private.need('owner');
+  v_name text := private.clean(p->>'name', 80, 'ชื่อร้าน');
+begin
+  if v_name is null then
+    raise exception 'กรุณาใส่ชื่อร้าน';
+  end if;
+  update stores set
+    name            = v_name,
+    receipt_name    = private.clean(p->>'receipt_name', 80, 'ชื่อบนใบเสร็จ'),
+    receipt_address = private.clean(p->>'receipt_address', 200, 'ที่อยู่'),
+    receipt_phone   = private.clean(p->>'receipt_phone', 40, 'เบอร์โทร'),
+    receipt_footer  = private.clean(p->>'receipt_footer', 200, 'ข้อความท้ายใบเสร็จ')
+  where store_id = v_me.store_id;
 end $$;
 
 -- =====================================================================
@@ -756,41 +817,99 @@ end $$;
 -- Selling
 -- =====================================================================
 
--- process_checkout: record one sale and take the stock out, all or nothing.
--- p_items: [{"product_id": 1, "quantity": 2}, ...]
+-- One bill as the receipt shows it (no cost prices).
+create or replace function private.receipt_json(p_sale_id bigint) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'sale_id', s.sale_id, 'sale_date', s.sale_date, 'receipt_no', s.receipt_no,
+    'payment_method', s.payment_method, 'subtotal', s.subtotal, 'discount_amount', s.discount_amount,
+    'total_amount', s.total_amount, 'cash_amount', s.cash_amount, 'transfer_amount', s.transfer_amount,
+    'cash_received', s.cash_received, 'status', s.status, 'created_by_name', cb.display_name,
+    'sale_items', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'sale_item_id', i.sale_item_id, 'product_id', i.product_id, 'product_name', i.product_name,
+        'unit', i.unit, 'quantity', i.quantity, 'unit_price', i.unit_price, 'subtotal', i.subtotal
+      ) order by i.sale_item_id)
+      from sale_items i where i.sale_id = s.sale_id
+    ), '[]'::jsonb)
+  )
+  from sales s left join staff cb on cb.user_id = s.created_by
+  where s.sale_id = p_sale_id;
+$$;
+
+-- checkout_sale: record one sale and take the stock out, all or nothing.
+-- p_sale: {
+--   "items": [{"product_id": 1, "quantity": 2}, ...],
+--   "discount": 0,
+--   "pay": "cash" | "transfer" | "mixed",
+--   "transfer": 50,          -- mixed only: the part paid by transfer
+--   "cash_received": 100,    -- optional: money handed over, for the change line
+--   "receipt_no": "K7Q2-000123", "client_id": "<uuid>"   -- optional, from the app
+-- }
 -- Prices and costs are read from the database, never trusted from the phone.
-create or replace function process_checkout(
-  p_items jsonb, p_payment_method text, p_discount_amount numeric default 0
-) returns jsonb
+-- The same client_id sent twice returns the first sale instead of a second one.
+create or replace function checkout_sale(p_sale jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_me       staff := private.need('sell');
+  v_items    jsonb := p_sale->'items';
+  v_pay      text := p_sale->>'pay';
+  v_client   uuid;
+  v_receipt  text := nullif(trim(p_sale->>'receipt_no'), '');
   v_sale_id  bigint;
   v_item     record;
   v_prod     products%rowtype;
   v_line     numeric;
   v_subtotal numeric := 0;
   v_cost     numeric := 0;
-  v_discount numeric := private.check_money(coalesce(p_discount_amount, 0), 'ส่วนลด');
+  v_discount numeric := private.check_money(coalesce((p_sale->>'discount')::numeric, 0), 'ส่วนลด');
+  v_total    numeric;
+  v_transfer numeric;
+  v_received numeric := (p_sale->>'cash_received')::numeric;
+  v_old      sales%rowtype;
 begin
-  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+  if jsonb_typeof(p_sale) is distinct from 'object' then
+    raise exception 'ข้อมูลการขายไม่ถูกต้อง';
+  end if;
+  begin
+    v_client := (p_sale->>'client_id')::uuid;
+  exception when others then
+    raise exception 'รหัสบิลไม่ถูกต้อง';
+  end;
+  if v_client is not null then
+    select * into v_old from sales where client_id = v_client;
+    if found then
+      if v_old.store_id <> v_me.store_id then
+        raise exception 'รหัสบิลไม่ถูกต้อง';
+      end if;
+      return private.receipt_json(v_old.sale_id) || jsonb_build_object('duplicate', true);
+    end if;
+  end if;
+  if v_receipt is not null and v_receipt !~ '^[A-Z0-9]{2,8}-[0-9]{1,9}$' then
+    raise exception 'เลขที่ใบเสร็จไม่ถูกต้อง';
+  end if;
+  if v_items is null or jsonb_typeof(v_items) <> 'array' or jsonb_array_length(v_items) = 0 then
     raise exception 'ไม่มีสินค้าในรายการขาย';
   end if;
-  if jsonb_array_length(p_items) > 200 then
+  if jsonb_array_length(v_items) > 200 then
     raise exception 'รายการมากเกินไป';
   end if;
-  if p_payment_method is null or p_payment_method not in ('cash', 'transfer') then
+  if v_pay is null or v_pay not in ('cash', 'transfer', 'mixed') then
     raise exception 'วิธีชำระเงินไม่ถูกต้อง';
   end if;
+  if v_received is not null then
+    perform private.check_money(v_received, 'เงินที่รับมา');
+  end if;
 
-  insert into sales (store_id, payment_method, subtotal, discount_amount, total_amount, cost_amount, created_by)
-  values (v_me.store_id, p_payment_method, 0, 0, 0, 0, v_me.user_id)
+  insert into sales (store_id, payment_method, subtotal, discount_amount, total_amount, cost_amount,
+                     cash_amount, transfer_amount, created_by, receipt_no, client_id)
+  values (v_me.store_id, v_pay, 0, 0, 0, 0, 0, 0, v_me.user_id, v_receipt, v_client)
   returning sale_id into v_sale_id;
 
   -- Merge duplicate lines and lock rows in a fixed order (no deadlocks).
   for v_item in
     select (e->>'product_id')::bigint as product_id, sum((e->>'quantity')::numeric) as quantity
-    from jsonb_array_elements(p_items) e
+    from jsonb_array_elements(v_items) e
     group by 1
     order by 1
   loop
@@ -826,16 +945,45 @@ begin
   if v_discount > v_subtotal then
     raise exception 'ส่วนลดมากกว่ายอดขาย';
   end if;
+  v_total := v_subtotal - v_discount;
+
+  v_transfer := case v_pay
+    when 'cash' then 0
+    when 'transfer' then v_total
+    else private.check_money(coalesce((p_sale->>'transfer')::numeric, 0), 'ยอดโอน')
+  end;
+  if v_transfer > v_total then
+    raise exception 'ยอดโอนมากกว่ายอดสุทธิ (%)', v_total;
+  end if;
+  if v_received is not null and v_received < v_total - v_transfer then
+    raise exception 'เงินสดที่รับมาไม่พอ (ต้องได้ %)', v_total - v_transfer;
+  end if;
 
   update sales set
     subtotal = v_subtotal,
     discount_amount = v_discount,
-    total_amount = v_subtotal - v_discount,
-    cost_amount = v_cost
+    total_amount = v_total,
+    cost_amount = v_cost,
+    cash_amount = v_total - v_transfer,
+    transfer_amount = v_transfer,
+    cash_received = case when v_total - v_transfer > 0 then v_received end
   where sale_id = v_sale_id;
 
-  return jsonb_build_object('sale_id', v_sale_id, 'total_amount', v_subtotal - v_discount);
+  return private.receipt_json(v_sale_id) || jsonb_build_object('duplicate', false);
+exception
+  when unique_violation then
+    raise exception 'เลขที่ใบเสร็จ % ซ้ำ', v_receipt;
 end $$;
+
+-- process_checkout: the v5 call, kept so older app versions still sell.
+create or replace function process_checkout(
+  p_items jsonb, p_payment_method text, p_discount_amount numeric default 0
+) returns jsonb
+language sql security definer set search_path = public as $$
+  select checkout_sale(jsonb_build_object(
+    'items', p_items, 'pay', p_payment_method, 'discount', coalesce(p_discount_amount, 0)
+  ));
+$$;
 
 -- void_sale: cancel a sale entered by mistake and put the stock back.
 create or replace function void_sale(p_sale_id bigint) returns void
@@ -880,6 +1028,8 @@ begin
     select jsonb_agg(
       jsonb_build_object(
         'sale_id', s.sale_id, 'sale_date', s.sale_date, 'payment_method', s.payment_method,
+        'receipt_no', s.receipt_no, 'cash_amount', s.cash_amount, 'transfer_amount', s.transfer_amount,
+        'cash_received', s.cash_received,
         'subtotal', s.subtotal, 'discount_amount', s.discount_amount, 'total_amount', s.total_amount,
         'cost_amount', s.cost_amount, 'status', s.status, 'voided_at', s.voided_at,
         'created_by_name', cb.display_name, 'voided_by_name', vb.display_name,
@@ -895,6 +1045,22 @@ begin
     from sales s
     left join staff cb on cb.user_id = s.created_by
     left join staff vb on vb.user_id = s.voided_by
+    where s.store_id = v_me.store_id
+      and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
+      and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
+  ), '[]'::jsonb);
+end $$;
+
+-- receipts_of_day: bills of one Thai day as receipts, for reprinting.
+-- Anyone who sells may see them; there are no cost prices in a receipt.
+create or replace function receipts_of_day(p_day date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me staff := private.need('sell');
+begin
+  return coalesce((
+    select jsonb_agg(private.receipt_json(s.sale_id) order by s.sale_date desc)
+    from sales s
     where s.store_id = v_me.store_id
       and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
@@ -930,8 +1096,8 @@ begin
     sum(s.total_amount),
     sum(s.cost_amount),
     sum(s.total_amount - s.cost_amount),
-    coalesce(sum(s.total_amount) filter (where s.payment_method = 'cash'), 0),
-    coalesce(sum(s.total_amount) filter (where s.payment_method = 'transfer'), 0)
+    coalesce(sum(s.cash_amount), 0),
+    coalesce(sum(s.transfer_amount), 0)
   from sales s
   where s.store_id = v_me.store_id
     and s.status = 'completed'
@@ -1104,6 +1270,7 @@ begin
                         'save_product', 'archive_product', 'restore_product', 'rename_category',
                         'set_product_image', 'receive_stock', 'receive_stock_batch', 'adjust_stock',
                         'remove_stock', 'list_moves', 'product_moves', 'process_checkout', 'void_sale',
+                        'checkout_sale', 'save_store_settings', 'receipts_of_day',
                         'sales_of_day', 'income_summary', 'stock_report', 'product_sales')
   loop
     execute format('revoke execute on function %s from public', f);
@@ -1149,6 +1316,9 @@ begin
     grant execute on function list_moves(date, date, bigint, text[], integer) to authenticated;
     grant execute on function product_moves(bigint, integer) to authenticated;
     grant execute on function process_checkout(jsonb, text, numeric) to authenticated;
+    grant execute on function checkout_sale(jsonb) to authenticated;
+    grant execute on function save_store_settings(jsonb) to authenticated;
+    grant execute on function receipts_of_day(date) to authenticated;
     grant execute on function void_sale(bigint) to authenticated;
     grant execute on function sales_of_day(date) to authenticated;
     grant execute on function income_summary(date, date, text) to authenticated;

@@ -4,9 +4,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { useProfile } from '@/components/AuthGate';
 import Sheet from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
-import { createStaff, listStaff, setStaffActive, setStaffPin, signOut, updateStaff } from '@/lib/api';
+import {
+  createStaff,
+  listStaff,
+  myProfile,
+  saveStoreSettings,
+  setStaffActive,
+  setStaffPin,
+  signOut,
+  updateStaff,
+} from '@/lib/api';
 import { dateTimeLabel, errorText } from '@/lib/format';
-import type { StaffMember, StaffPerms } from '@/types/database';
+import type { ReceiptSettings, StaffMember, StaffPerms } from '@/types/database';
 
 const PERM_LABELS: { key: keyof StaffPerms; label: string; hint: string }[] = [
   { key: 'can_receive', label: 'รับของเข้า', hint: 'เพิ่มสต็อกเมื่อของมาส่ง' },
@@ -35,6 +44,8 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<StaffMember | 'new' | null>(null);
+  const [shop, setShop] = useState({ name: me.store_name, receipt: me.receipt });
+  const [editingShop, setEditingShop] = useState(false);
   const toast = useToast();
 
   const refresh = useCallback(async () => {
@@ -99,6 +110,24 @@ export default function UsersPage() {
         </ul>
       )}
 
+      <section className="mt-8">
+        <div className="flex items-end justify-between px-4">
+          <h2 className="group-label px-0">ร้านและใบเสร็จ</h2>
+          <button className="pb-1 text-sm font-semibold text-brand" onClick={() => setEditingShop(true)}>
+            แก้ไข
+          </button>
+        </div>
+        <div className="border-y border-line px-4 py-3 text-sm">
+          <p className="font-semibold">{shop.receipt?.name ?? shop.name}</p>
+          {shop.receipt?.address && <p className="text-slate-600">{shop.receipt.address}</p>}
+          {shop.receipt?.phone && <p className="text-slate-600">โทร {shop.receipt.phone}</p>}
+          {shop.receipt?.footer && <p className="mt-1 text-slate-500">ท้ายใบเสร็จ: {shop.receipt.footer}</p>}
+          {!shop.receipt?.address && !shop.receipt?.phone && (
+            <p className="text-slate-500">ยังไม่ได้ใส่ที่อยู่และเบอร์โทรบนใบเสร็จ</p>
+          )}
+        </div>
+      </section>
+
       <section className="mt-8 px-4">
         <h2 className="group-label px-0">บัญชีของฉัน</h2>
         <button
@@ -124,8 +153,96 @@ export default function UsersPage() {
           onError={(msg) => toast.show(msg, 'error')}
         />
       )}
+      {editingShop && (
+        <ShopSheet
+          name={shop.name}
+          receipt={shop.receipt}
+          onClose={() => setEditingShop(false)}
+          onSaved={async () => {
+            setEditingShop(false);
+            toast.show('บันทึกข้อมูลร้านแล้ว');
+            const p = await myProfile(true);
+            if (p) setShop({ name: p.store_name, receipt: p.receipt });
+          }}
+          onError={(msg) => toast.show(msg, 'error')}
+        />
+      )}
       {toast.node}
     </main>
+  );
+}
+
+/** Shop name and the lines printed on every receipt. Phones pick them up at their next sign-in or refresh. */
+function ShopSheet({
+  name,
+  receipt,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  name: string;
+  receipt?: ReceiptSettings;
+  onClose: () => void;
+  onSaved: () => void;
+  onError: (msg: string) => void;
+}) {
+  const [f, setF] = useState({
+    name,
+    receipt_name: receipt && receipt.name !== name ? receipt.name : '',
+    receipt_address: receipt?.address ?? '',
+    receipt_phone: receipt?.phone ?? '',
+    receipt_footer: receipt?.footer ?? '',
+  });
+  const [busy, setBusy] = useState(false);
+  const field = (key: keyof typeof f, label: string, max: number, hint = '') => (
+    <label className="block text-sm text-slate-600">
+      {label}
+      <input
+        className="field mt-1"
+        value={f[key]}
+        maxLength={max}
+        placeholder={hint}
+        onChange={(e) => setF({ ...f, [key]: e.target.value })}
+      />
+    </label>
+  );
+  const save = async () => {
+    if (!f.name.trim()) return onError('กรุณาใส่ชื่อร้าน');
+    setBusy(true);
+    try {
+      const clean = (v: string) => v.trim() || null;
+      await saveStoreSettings({
+        name: f.name.trim(),
+        receipt_name: clean(f.receipt_name),
+        receipt_address: clean(f.receipt_address),
+        receipt_phone: clean(f.receipt_phone),
+        receipt_footer: clean(f.receipt_footer),
+      });
+      onSaved();
+    } catch (e) {
+      onError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title="ร้านและใบเสร็จ"
+      onClose={onClose}
+      footer={
+        <button className="btn-primary w-full" disabled={busy} onClick={save}>
+          {busy ? 'กำลังบันทึก…' : 'บันทึก'}
+        </button>
+      }
+    >
+      <div className="space-y-3">
+        {field('name', 'ชื่อร้าน', 80)}
+        {field('receipt_name', 'ชื่อบนใบเสร็จ', 80, 'ไม่ใส่ = ใช้ชื่อร้าน')}
+        {field('receipt_address', 'ที่อยู่', 200)}
+        {field('receipt_phone', 'เบอร์โทร', 40)}
+        {field('receipt_footer', 'ข้อความท้ายใบเสร็จ', 200, 'เช่น ขอบคุณที่อุดหนุน')}
+        <p className="text-xs text-slate-500">มือถือจะใช้ข้อความใหม่หลังเปิดแอพครั้งถัดไป</p>
+      </div>
+    </Sheet>
   );
 }
 

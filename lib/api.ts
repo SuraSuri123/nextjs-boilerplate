@@ -92,6 +92,17 @@ export async function listStaff(): Promise<StaffMember[]> {
   return unwrap<StaffMember[]>(db().rpc('staff_list'));
 }
 
+/** The shop's name and what its receipts say (owner only). */
+export function saveStoreSettings(s: {
+  name: string;
+  receipt_name: string | null;
+  receipt_address: string | null;
+  receipt_phone: string | null;
+  receipt_footer: string | null;
+}) {
+  return unwrap<void>(db().rpc('save_store_settings', { p: s }));
+}
+
 export function updateStaff(userId: string, change: { display_name?: string; perms?: Partial<StaffPerms> }) {
   return unwrap<void>(
     db().rpc('staff_update', {

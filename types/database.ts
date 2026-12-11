@@ -2,7 +2,7 @@
 // Keep this file in step with the schema: a Rust API or Flutter app can mirror it.
 
 export type ProductUnit = 'item' | 'kg' | 'pack';
-export type PaymentMethod = 'cash' | 'transfer';
+export type PaymentMethod = 'cash' | 'transfer' | 'mixed';
 export type SaleStatus = 'completed' | 'voided';
 
 export interface Product {
@@ -37,9 +37,13 @@ export interface Sale {
   sale_id: number;
   sale_date: string;
   payment_method: PaymentMethod;
+  receipt_no?: string | null;
   subtotal: number;
   discount_amount: number;
   total_amount: number;
+  cash_amount?: number;
+  transfer_amount?: number;
+  cash_received?: number | null;
   cost_amount: number;
   status: SaleStatus;
   voided_at: string | null;
@@ -141,6 +145,15 @@ export interface Profile extends StaffPerms {
   role: Role;
   store_id: number;
   store_name: string;
+  receipt?: ReceiptSettings;
+}
+
+/** What the shop's receipts say (v6). */
+export interface ReceiptSettings {
+  name: string;
+  address: string | null;
+  phone: string | null;
+  footer: string | null;
 }
 
 export interface StaffMember extends StaffPerms {

@@ -1,0 +1,231 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../api.dart';
+import '../format.dart';
+import '../models.dart';
+import '../ui.dart';
+
+/// A receipt laid out like a 58 mm till slip: black on white, one column.
+/// The same widget is drawn into the printer later, so it keeps to plain
+/// text and thin rules.
+class ReceiptView extends StatelessWidget {
+  final Sale sale;
+  final ReceiptHeader header;
+  const ReceiptView({super.key, required this.sale, required this.header});
+
+  @override
+  Widget build(BuildContext context) {
+    const base = TextStyle(fontSize: 14, color: Colors.black, height: 1.35, fontFeatures: tabular);
+    const bold = TextStyle(fontWeight: FontWeight.w700);
+    Widget pair(String l, String r, {TextStyle? style}) => DefaultTextStyle.merge(
+      style: style,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: Text(l)),
+          Text(r),
+        ],
+      ),
+    );
+    const rule = Padding(
+      padding: EdgeInsets.symmetric(vertical: 6),
+      child: Divider(color: Colors.black, height: 1, thickness: 1),
+    );
+    final s = sale;
+    final change = s.change;
+
+    return DefaultTextStyle(
+      style: base,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            header.name,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          ),
+          if (header.address != null) Text(header.address!, textAlign: TextAlign.center),
+          if (header.phone != null) Text('โทร ${header.phone}', textAlign: TextAlign.center),
+          rule,
+          pair('เลขที่', s.number),
+          pair('วันที่', dateTimeLabel(s.date)),
+          if (s.sellerName != null) pair('ผู้ขาย', s.sellerName!),
+          rule,
+          for (final it in s.items) ...[
+            Text(it.productName),
+            pair(
+              '  ${qty(it.quantity)} ${unitLabels[it.unit] ?? it.unit} × ${baht(it.unitPrice).replaceFirst('฿', '')}',
+              baht(it.subtotal).replaceFirst('฿', ''),
+            ),
+          ],
+          rule,
+          if (s.discount > 0) ...[
+            pair('รวม', baht(s.subtotal).replaceFirst('฿', '')),
+            pair('ส่วนลด', '-${baht(s.discount).replaceFirst('฿', '')}'),
+          ],
+          pair('ยอดสุทธิ', baht(s.total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          if (s.cash > 0) pair('เงินสด', baht(s.cash).replaceFirst('฿', '')),
+          if (s.transfer > 0) pair('โอน/สแกน', baht(s.transfer).replaceFirst('฿', '')),
+          if (s.cashReceived != null && change != null) ...[
+            pair('รับเงินมา', baht(s.cashReceived!).replaceFirst('฿', '')),
+            pair('เงินทอน', baht(change).replaceFirst('฿', ''), style: bold),
+          ],
+          if (s.voided) ...[rule, const Text('ยกเลิกแล้ว', textAlign: TextAlign.center, style: bold)],
+          if (header.footer != null) ...[rule, Text(header.footer!, textAlign: TextAlign.center)],
+        ],
+      ),
+    );
+  }
+}
+
+/// Full screen receipt after a sale, or when looking a bill up again.
+class ReceiptScreen extends StatelessWidget {
+  final Sale sale;
+  final bool justSold;
+  const ReceiptScreen({super.key, required this.sale, this.justSold = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: line)),
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      justSold ? 'บันทึกการขายแล้ว' : 'ใบเสร็จ ${sale.number}',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: justSold ? brand : ink),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('ปิด', style: TextStyle(color: muted)),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 20),
+                child: Center(
+                  child: Container(
+                    width: 300,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(border: Border.all(color: line)),
+                    child: ReceiptView(sale: sale, header: me!.receipt),
+                  ),
+                ),
+              ),
+            ),
+            if (justSold && sale.change != null && sale.change! > 0)
+              Container(
+                color: brandSoft,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'เงินทอน ${baht(sale.change!)}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: brand),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                child: Text(justSold ? 'ขายบิลต่อไป' : 'กลับ'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Today's bills, newest first; tap one to see its receipt again.
+class TodayReceiptsSheet extends StatefulWidget {
+  const TodayReceiptsSheet({super.key});
+  @override
+  State<TodayReceiptsSheet> createState() => _TodayReceiptsSheetState();
+}
+
+class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
+  List<Sale>? sales;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await receiptsOfDay(todayTH());
+      if (mounted) setState(() => sales = r);
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = sales;
+    return SheetFrame(
+      title: 'บิลวันนี้',
+      body: error != null
+          ? ErrorLine(error!)
+          : list == null
+          ? const LoadingRows()
+          : list.isEmpty
+          ? const EmptyText('วันนี้ยังไม่มีบิล')
+          : Column(
+              children: [
+                for (final s in list)
+                  InkWell(
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: s))),
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: line)),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(s.number, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Text(
+                                  '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}'
+                                  '${s.voided ? ' · ยกเลิกแล้ว' : ''}',
+                                  style: TextStyle(fontSize: 13, color: s.voided ? danger : muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            baht(s.total),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: tabular,
+                              decoration: s.voided ? TextDecoration.lineThrough : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}

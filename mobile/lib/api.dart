@@ -3,6 +3,7 @@
 // app and the website keep the same rules for stock and money.
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +21,8 @@ const captchaUrl = String.fromEnvironment('CAPTCHA_URL');
 const staffDomain = 'staff.local';
 const _bucket = 'product-images';
 const _productCache = 'stock_products_v1';
+const _deviceTagKey = 'device_tag';
+const _receiptSeqKey = 'receipt_seq';
 
 List<Map<String, dynamic>> _rows(Object? data) => ((data as List?) ?? const []).cast<Map<String, dynamic>>();
 
@@ -171,16 +174,72 @@ Future<void> removeStock(int id, double qty, String reason, String? note) =>
 Future<int> receiveStockBatch(List<Map<String, dynamic>> lines, String? note) async =>
     i(await rpc('receive_stock_batch', {'p_items': lines, 'p_note': note}));
 
-/// Returns the bill total the database worked out.
-Future<double> checkout(List<Map<String, dynamic>> items, String payment, double discount) async {
-  final r = await rpc('process_checkout', {
-    'p_items': items,
-    'p_payment_method': payment,
-    'p_discount_amount': discount,
-  });
-  final row = r is List ? (r.isEmpty ? null : r.first) : r;
-  return row is Map ? n(row['total_amount']) : 0;
+/// Short random tag for this phone, made once: the first part of every
+/// receipt number it prints (no 0/O or 1/I, which look alike on paper).
+Future<String> deviceTag() async {
+  final prefs = await SharedPreferences.getInstance();
+  var tag = prefs.getString(_deviceTagKey);
+  if (tag == null) {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final r = Random.secure();
+    tag = List.generate(4, (_) => chars[r.nextInt(chars.length)]).join();
+    await prefs.setString(_deviceTagKey, tag);
+  }
+  return tag;
 }
+
+/// Next receipt number of this phone, e.g. K7Q2-000124. A number is used up
+/// even when saving fails, so there can be gaps but never two bills with one number.
+Future<String> nextReceiptNo() async {
+  final prefs = await SharedPreferences.getInstance();
+  final n = (prefs.getInt(_receiptSeqKey) ?? 0) + 1;
+  await prefs.setInt(_receiptSeqKey, n);
+  return '${await deviceTag()}-${n.toString().padLeft(6, '0')}';
+}
+
+/// Random UUID (v4) for a bill, so sending it twice saves it once.
+String newClientId() {
+  final r = Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+}
+
+/// Saves one bill. pay: cash, transfer or mixed (transfer = the part paid by transfer).
+/// Returns the bill as the database saved it, ready to show as a receipt.
+Future<Sale> checkoutSale({
+  required List<Map<String, dynamic>> items,
+  required String pay,
+  double discount = 0,
+  double transfer = 0,
+  double? cashReceived,
+  String? clientId,
+  String? receiptNo,
+}) async {
+  final r = await rpc('checkout_sale', {
+    'p_sale': {
+      'items': items,
+      'pay': pay,
+      'discount': discount,
+      if (pay == 'mixed') 'transfer': transfer,
+      'cash_received': ?cashReceived,
+      'client_id': clientId ?? newClientId(),
+      'receipt_no': receiptNo ?? await nextReceiptNo(),
+    },
+  });
+  return Sale.fromJson((r as Map).cast<String, dynamic>());
+}
+
+/// Today's (or another Thai day's) bills as receipts, newest first. For reprinting.
+Future<List<Sale>> receiptsOfDay(String day) async {
+  final data = await rpc('receipts_of_day', {'p_day': day});
+  return _rows(data).map(Sale.fromJson).toList();
+}
+
+/// The shop's name and receipt text (owner only; set on the website too).
+Future<void> saveStoreSettings(Map<String, String?> s) => rpc('save_store_settings', {'p': s});
 
 Future<void> voidSale(int saleId) => rpc('void_sale', {'p_sale_id': saleId});
 

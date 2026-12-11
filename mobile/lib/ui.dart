@@ -435,15 +435,23 @@ class ChoiceGrid<T> extends StatelessWidget {
   final T selected;
   final ValueChanged<T> onTap;
   final Color color;
-  const ChoiceGrid({super.key, required this.items, required this.selected, required this.onTap, this.color = ink});
+  final int columns;
+  const ChoiceGrid({
+    super.key,
+    required this.items,
+    required this.selected,
+    required this.onTap,
+    this.color = ink,
+    this.columns = 2,
+  });
   @override
   Widget build(BuildContext context) {
     final rows = <Widget>[];
-    for (var k = 0; k < items.length; k += 2) {
+    for (var k = 0; k < items.length; k += columns) {
       rows.add(
         Row(
           children: [
-            for (var j = k; j < k + 2; j++)
+            for (var j = k; j < k + columns; j++)
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.only(left: j == k ? 0 : 6, top: k == 0 ? 0 : 6),

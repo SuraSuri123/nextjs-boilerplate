@@ -8,7 +8,7 @@ int i(Object? v) => v is int ? v : n(v).round();
 const unitLabels = {'item': 'ชิ้น', 'kg': 'กก.', 'pack': 'แพ็ก'};
 String unitLabel(String u) => unitLabels[u] ?? u;
 
-const paymentLabels = {'cash': 'เงินสด', 'transfer': 'โอน/สแกน'};
+const paymentLabels = {'cash': 'เงินสด', 'transfer': 'โอน/สแกน', 'mixed': 'เงินสด+โอน'};
 
 const moveLabels = {
   'sale': 'ขาย',
@@ -89,33 +89,61 @@ class SaleItem {
   final String productName;
   final String unit;
   final double quantity;
+  final double unitPrice;
   final double subtotal;
+  const SaleItem({
+    this.id = 0,
+    required this.productName,
+    required this.unit,
+    required this.quantity,
+    required this.unitPrice,
+    required this.subtotal,
+  });
   SaleItem.fromJson(Map<String, dynamic> j)
     : id = i(j['sale_item_id']),
       productName = j['product_name'] as String? ?? '',
       unit = j['unit'] as String? ?? 'item',
       quantity = n(j['quantity']),
+      unitPrice = n(j['unit_price']),
       subtotal = n(j['subtotal']);
 }
 
+/// One bill. Also what a receipt shows.
 class Sale {
   final int id;
   final String date;
+  final String? receiptNo;
   final String payment;
+  final double subtotal;
   final double discount;
   final double total;
+  final double cash;
+  final double transfer;
+  final double? cashReceived;
   final String status;
+  final String? sellerName;
   final List<SaleItem> items;
   Sale.fromJson(Map<String, dynamic> j)
     : id = i(j['sale_id']),
       date = j['sale_date'] as String,
+      receiptNo = j['receipt_no'] as String?,
       payment = j['payment_method'] as String? ?? 'cash',
+      subtotal = n(j['subtotal']),
       discount = n(j['discount_amount']),
       total = n(j['total_amount']),
+      cash = n(j['cash_amount']),
+      transfer = n(j['transfer_amount']),
+      cashReceived = j['cash_received'] == null ? null : n(j['cash_received']),
       status = j['status'] as String? ?? 'completed',
+      sellerName = j['created_by_name'] as String?,
       items = ((j['sale_items'] as List?) ?? []).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList()
         ..sort((a, b) => a.id.compareTo(b.id));
   bool get voided => status == 'voided';
+
+  /// Receipt number, or the database number for bills made before v6.
+  String get number => receiptNo ?? '#$id';
+
+  double? get change => cashReceived == null ? null : cashReceived! - cash;
 }
 
 class SummaryRow {
@@ -234,6 +262,7 @@ class Profile {
   final bool canEditProducts;
   final bool canViewHistory;
   final bool canViewReports;
+  final ReceiptHeader receipt;
 
   const Profile({
     required this.userId,
@@ -248,6 +277,7 @@ class Profile {
     required this.canEditProducts,
     required this.canViewHistory,
     required this.canViewReports,
+    required this.receipt,
   });
 
   bool get isOwner => role == 'owner';
@@ -268,5 +298,21 @@ class Profile {
     canEditProducts: j['can_edit_products'] == true,
     canViewHistory: j['can_view_history'] == true,
     canViewReports: j['can_view_reports'] == true,
+    receipt: ReceiptHeader.fromJson((j['receipt'] as Map?)?.cast<String, dynamic>() ?? const {}, j['store_name']),
+  );
+}
+
+/// What the shop prints on its receipts (set by the owner on the website).
+class ReceiptHeader {
+  final String name;
+  final String? address;
+  final String? phone;
+  final String? footer;
+  const ReceiptHeader({required this.name, this.address, this.phone, this.footer});
+  factory ReceiptHeader.fromJson(Map<String, dynamic> j, Object? storeName) => ReceiptHeader(
+    name: (j['name'] ?? storeName ?? '') as String,
+    address: j['address'] as String?,
+    phone: j['phone'] as String?,
+    footer: j['footer'] as String?,
   );
 }

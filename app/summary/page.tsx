@@ -215,7 +215,10 @@ function DayView({ day }: { day: string }) {
               <li key={s.sale_id} className={`px-4 py-3 ${voided ? 'opacity-60' : ''}`}>
                 <div className="flex items-center justify-between">
                   <p className="text-sm text-slate-500">
-                    {timeLabel(s.sale_date)} · {PAYMENT_LABELS[s.payment_method]}
+                    {s.receipt_no ?? `#${s.sale_id}`} · {timeLabel(s.sale_date)} ·{' '}
+                    {s.payment_method === 'mixed'
+                      ? `สด ${baht(s.cash_amount ?? 0)} + โอน ${baht(s.transfer_amount ?? 0)}`
+                      : PAYMENT_LABELS[s.payment_method]}
                     {voided && <span className="ml-2 font-semibold text-red-600">ยกเลิกแล้ว</span>}
                   </p>
                   <p className={`font-bold tabular-nums ${voided ? 'line-through' : ''}`}>{baht(s.total_amount)}</p>
