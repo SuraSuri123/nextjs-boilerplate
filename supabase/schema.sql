@@ -357,6 +357,11 @@ begin
   if v_method is null or v_method in ('GET', 'HEAD', 'OPTIONS') then
     return;
   end if;
+  -- PostgREST runs calls to read-only (stable) functions in a read-only
+  -- transaction, where nothing can be written: count only the writes.
+  if current_setting('transaction_read_only') = 'on' then
+    return;
+  end if;
   if v_user is not null then
     insert into private.rate_hits as r (key, minute) values ('u:' || v_user, v_minute)
     on conflict (key, minute) do update set hits = r.hits + 1
