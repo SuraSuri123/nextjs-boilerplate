@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import BottomNav from '@/components/BottomNav';
+import AuthGate from '@/components/AuthGate';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -12,15 +12,14 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#047857',
+  themeColor: '#ffffff',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="th">
       <body>
-        <div className="mx-auto min-h-dvh max-w-xl pb-[calc(4rem+env(safe-area-inset-bottom))]">{children}</div>
-        <BottomNav />
+        <AuthGate>{children}</AuthGate>
       </body>
     </html>
   );

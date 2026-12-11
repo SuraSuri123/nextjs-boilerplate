@@ -1,9 +1,14 @@
 // The only file that talks to the database. Pages call these functions.
 // To move to a Rust API later, keep these signatures and swap the bodies.
+// v5: every call needs a signed-in member of the shop, and every read and
+// write is a database function (no table is read directly).
 
 import { createClient } from '@/lib/supabase/client';
 import type {
   CartLine,
+  Profile,
+  StaffMember,
+  StaffPerms,
   MoveReason,
   PaymentMethod,
   Product,
@@ -35,6 +40,99 @@ const num = <T extends object>(row: T, keys: (keyof T)[]) => {
 
 const PRODUCT_CACHE = 'stock_products_v1';
 
+// ---------------------------------------------------------------------
+// Sign-in and people (v5)
+// ---------------------------------------------------------------------
+
+/** Staff sign in with a username; behind it is <username>@staff.local. */
+export const STAFF_DOMAIN = 'staff.local';
+
+let profile: Promise<Profile | null> | null = null;
+
+/** Who is signed in, which shop, what they may do. Null = not a member. */
+export function myProfile(fresh = false): Promise<Profile | null> {
+  if (fresh || !profile) {
+    profile = unwrap<Profile | null>(db().rpc('my_profile')).catch((e) => {
+      profile = null;
+      throw e;
+    });
+  }
+  return profile;
+}
+
+export async function signIn(login: string, password: string, captchaToken?: string): Promise<Profile> {
+  const id = login.trim().toLowerCase();
+  const email = id.includes('@') ? id : `${id}@${STAFF_DOMAIN}`;
+  const { error } = await db().auth.signInWithPassword({ email, password, options: { captchaToken } });
+  if (error) {
+    throw new Error(/invalid/i.test(error.message) ? 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' : error.message);
+  }
+  let me = await myProfile(true);
+  if (!me) {
+    // The very first sign-in becomes the owner (only while the shop has none).
+    me = await unwrap<Profile | null>(db().rpc('claim_owner', {})).catch(() => null);
+    profile = Promise.resolve(me);
+  }
+  if (!me) {
+    await signOut();
+    throw new Error('บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งานร้าน');
+  }
+  return me;
+}
+
+export async function signOut(): Promise<void> {
+  profile = null;
+  try {
+    localStorage.removeItem(PRODUCT_CACHE);
+  } catch {
+    // ignore
+  }
+  await db().auth.signOut();
+}
+
+export async function listStaff(): Promise<StaffMember[]> {
+  return unwrap<StaffMember[]>(db().rpc('staff_list'));
+}
+
+export function updateStaff(userId: string, change: { display_name?: string; perms?: Partial<StaffPerms> }) {
+  return unwrap<void>(
+    db().rpc('staff_update', {
+      p_user_id: userId,
+      p_display_name: change.display_name ?? null,
+      p_perms: change.perms ?? null,
+      p_is_active: null,
+    })
+  );
+}
+
+/** Adding people, PINs and switching accounts off need the Auth admin: Edge Function. */
+async function adminUsers<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await db().functions.invoke('admin-users', { body });
+  if (error) {
+    let message = error.message;
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx) message = ((await ctx.json()) as { error?: string }).error ?? message;
+    } catch {
+      // keep the general message
+    }
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+export function createStaff(input: { username: string; display_name: string; pin: string; perms: StaffPerms }) {
+  return adminUsers<{ user_id: string }>({ action: 'create', ...input });
+}
+
+export function setStaffPin(userId: string, pin: string) {
+  return adminUsers<{ ok: true }>({ action: 'set_pin', user_id: userId, pin });
+}
+
+export function setStaffActive(userId: string, active: boolean) {
+  return adminUsers<{ ok: true }>({ action: 'set_active', user_id: userId, active });
+}
+
 /** Last product list saved on this phone, for an instant first screen. */
 export function cachedProducts(): Product[] | null {
   try {
@@ -46,9 +144,7 @@ export function cachedProducts(): Product[] | null {
 }
 
 export async function listProducts(): Promise<Product[]> {
-  const rows = await unwrap<Product[]>(
-    db().from('products').select('*').eq('is_active', true).order('name')
-  );
+  const rows = await unwrap<Product[]>(db().rpc('list_products', { p_active: true }));
   const list = rows.map((p) => num(p, ['price', 'cost_price', 'stock_quantity', 'low_stock_at']));
   try {
     localStorage.setItem(PRODUCT_CACHE, JSON.stringify(list));
@@ -100,16 +196,7 @@ export function voidSale(saleId: number): Promise<void> {
 
 /** Sales of one Thai day (YYYY-MM-DD), newest first. */
 export async function salesOfDay(day: string): Promise<Sale[]> {
-  const from = new Date(`${day}T00:00:00+07:00`).toISOString();
-  const to = new Date(new Date(from).getTime() + 86_400_000).toISOString();
-  const rows = await unwrap<Sale[]>(
-    db()
-      .from('sales')
-      .select('*, sale_items(*)')
-      .gte('sale_date', from)
-      .lt('sale_date', to)
-      .order('sale_date', { ascending: false })
-  );
+  const rows = await unwrap<Sale[]>(db().rpc('sales_of_day', { p_day: day }));
   return rows.map((s) => ({
     ...num(s, ['subtotal', 'discount_amount', 'total_amount', 'cost_amount']),
     sale_items: s.sale_items.map((i) => num(i, ['quantity', 'unit_price', 'unit_cost', 'subtotal'])),
@@ -130,9 +217,7 @@ export async function incomeSummary(from: string, to: string, group: 'day' | 'mo
 
 /** Products taken off the sell screen, so they can be brought back. */
 export async function listHiddenProducts(): Promise<Product[]> {
-  const rows = await unwrap<Product[]>(
-    db().from('products').select('*').eq('is_active', false).order('name')
-  );
+  const rows = await unwrap<Product[]>(db().rpc('list_products', { p_active: false }));
   return rows.map((p) => num(p, ['price', 'cost_price', 'stock_quantity', 'low_stock_at']));
 }
 
@@ -162,18 +247,15 @@ export async function listMoves(opts: {
   reasons?: MoveReason[];
   limit?: number;
 }): Promise<StockMove[]> {
-  const from = new Date(`${opts.from}T00:00:00+07:00`).toISOString();
-  const to = new Date(new Date(`${opts.to}T00:00:00+07:00`).getTime() + 86_400_000).toISOString();
-  let q = db()
-    .from('stock_movements')
-    .select('*, products(name, unit)')
-    .gte('created_at', from)
-    .lt('created_at', to)
-    .order('movement_id', { ascending: false })
-    .limit(opts.limit ?? 300);
-  if (opts.productId) q = q.eq('product_id', opts.productId);
-  if (opts.reasons?.length) q = q.in('reason', opts.reasons);
-  const rows = await unwrap<StockMove[]>(q);
+  const rows = await unwrap<StockMove[]>(
+    db().rpc('list_moves', {
+      p_from: opts.from,
+      p_to: opts.to,
+      p_product_id: opts.productId ?? null,
+      p_reasons: opts.reasons?.length ? opts.reasons : null,
+      p_limit: opts.limit ?? 300,
+    })
+  );
   return rows.map((m) => ({
     ...m,
     change: Number(m.change),
@@ -184,14 +266,7 @@ export async function listMoves(opts: {
 
 /** Last movements of one product, newest first. */
 export async function productMoves(productId: number, limit = 50): Promise<StockMove[]> {
-  const rows = await unwrap<StockMove[]>(
-    db()
-      .from('stock_movements')
-      .select('*')
-      .eq('product_id', productId)
-      .order('movement_id', { ascending: false })
-      .limit(limit)
-  );
+  const rows = await unwrap<StockMove[]>(db().rpc('product_moves', { p_product_id: productId, p_limit: limit }));
   return rows.map((m) => ({
     ...m,
     change: Number(m.change),
@@ -222,7 +297,9 @@ function imagePath(url: string | null): string | null {
 /** Upload an already shrunk photo, point the product at it, remove the old one. */
 export async function setProductImage(productId: number, image: Blob, oldUrl: string | null): Promise<string> {
   const ext = image.type === 'image/webp' ? 'webp' : 'jpg';
-  const path = `p${productId}/${Date.now()}.${ext}`;
+  const me = await myProfile();
+  if (!me) throw new Error('กรุณาเข้าสู่ระบบ');
+  const path = `s${me.store_id}/p${productId}/${Date.now()}.${ext}`;
   const store = db().storage.from(BUCKET);
   const { error } = await store.upload(path, image, { contentType: image.type, cacheControl: '31536000' });
   if (error) throw new Error(error.message);

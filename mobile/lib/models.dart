@@ -219,3 +219,54 @@ class ProductSalesRow {
       profit = n(j['profit']);
   int get margin => revenue > 0 ? (profit / revenue * 100).round() : 0;
 }
+
+/// The signed-in person (my_profile). For the owner every permission is true.
+class Profile {
+  final String userId;
+  final String username;
+  final String displayName;
+  final String role;
+  final int storeId;
+  final String storeName;
+  final bool canVoid;
+  final bool canReceive;
+  final bool canAdjust;
+  final bool canEditProducts;
+  final bool canViewHistory;
+  final bool canViewReports;
+
+  const Profile({
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    required this.role,
+    required this.storeId,
+    required this.storeName,
+    required this.canVoid,
+    required this.canReceive,
+    required this.canAdjust,
+    required this.canEditProducts,
+    required this.canViewHistory,
+    required this.canViewReports,
+  });
+
+  bool get isOwner => role == 'owner';
+
+  /// Cost prices are hidden from people who neither edit products nor see reports.
+  bool get canSeeCost => canEditProducts || canViewReports;
+
+  factory Profile.fromJson(Map<String, dynamic> j) => Profile(
+    userId: j['user_id'] as String,
+    username: j['username'] as String,
+    displayName: j['display_name'] as String,
+    role: j['role'] as String,
+    storeId: (j['store_id'] as num).toInt(),
+    storeName: j['store_name'] as String? ?? '',
+    canVoid: j['can_void'] == true,
+    canReceive: j['can_receive'] == true,
+    canAdjust: j['can_adjust'] == true,
+    canEditProducts: j['can_edit_products'] == true,
+    canViewHistory: j['can_view_history'] == true,
+    canViewReports: j['can_view_reports'] == true,
+  );
+}

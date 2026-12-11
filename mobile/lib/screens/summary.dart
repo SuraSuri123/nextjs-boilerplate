@@ -282,7 +282,7 @@ class _DayViewState extends State<_DayView> {
                   Text('-${baht(s.discount)}', style: small.copyWith(color: muted)),
                 ],
               ),
-            if (!s.voided)
+            if (!s.voided && me!.canVoid)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(

@@ -43,6 +43,8 @@ export interface Sale {
   cost_amount: number;
   status: SaleStatus;
   voided_at: string | null;
+  created_by_name?: string | null;
+  voided_by_name?: string | null;
   sale_items: SaleItem[];
 }
 
@@ -87,6 +89,7 @@ export interface StockMove {
   unit_cost: number | null;
   created_at: string;
   products?: { name: string; unit: ProductUnit } | null;
+  created_by_name?: string | null;
 }
 
 export interface ReceiveLine {
@@ -122,4 +125,35 @@ export interface ProductSalesRow {
   revenue: number; // after each bill's discount, shared by line value
   cost: number;
   profit: number;
+}
+
+export interface StaffPerms {
+  can_void: boolean;
+  can_receive: boolean;
+  can_adjust: boolean;
+  can_edit_products: boolean;
+  can_view_history: boolean;
+  can_view_reports: boolean;
+}
+
+export type Role = 'owner' | 'staff';
+
+/** The signed-in person (my_profile). For the owner every permission is true. */
+export interface Profile extends StaffPerms {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  store_id: number;
+  store_name: string;
+}
+
+export interface StaffMember extends StaffPerms {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+  last_sign_in_at: string | null;
 }
