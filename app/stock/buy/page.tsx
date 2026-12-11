@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, PackagePlus, Share2 } from 'lucide-react';
 import BatchReceive from '@/components/BatchReceive';
 import StockTabs from '@/components/StockTabs';
 import { useToast } from '@/components/Toast';
@@ -110,7 +109,7 @@ export default function BuyPage() {
                       aria-label={off ? `เลือก ${p.name}` : `ไม่ซื้อ ${p.name}`}
                       className={`icon-btn -ml-2 ${off ? 'text-slate-300' : 'text-brand'}`}
                     >
-                      <Check className="h-6 w-6" strokeWidth={off ? 1.5 : 2.75} />
+                      <span aria-hidden className="text-2xl leading-none">{off ? '○' : '✓'}</span>
                     </button>
                     <div className="min-w-0 flex-1">
                       <p className={`truncate font-medium ${off ? 'line-through' : ''}`}>{p.name}</p>
@@ -145,10 +144,10 @@ export default function BuyPage() {
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button disabled={chosen.length === 0} onClick={share} className="btn-ghost">
-                <Share2 className="h-5 w-5" /> ส่ง/คัดลอก
+                ส่ง/คัดลอก
               </button>
               <button disabled={chosen.length === 0} onClick={() => setReceiving(true)} className="btn-primary">
-                <PackagePlus className="h-5 w-5" /> ซื้อมาแล้ว
+                ซื้อมาแล้ว
               </button>
             </div>
           </div>

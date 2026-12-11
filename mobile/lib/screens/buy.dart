@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../api.dart';
 import '../format.dart';
@@ -54,12 +53,9 @@ class _BuyTabState extends State<BuyTab> {
         for (final p in chosen) '- ${p.name} ${qty(_amount(p))} ${p.unitText}',
         'ทุนโดยประมาณ ${baht(cost)}',
       ].join('\n');
-      try {
-        await SharePlus.instance.share(ShareParams(text: text));
-      } catch (_) {
-        await Clipboard.setData(ClipboardData(text: text));
-        if (context.mounted) toast(context, 'คัดลอกรายการแล้ว');
-      }
+      // Copied, ready to paste into LINE or any chat (no share plugin to keep the app small).
+      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) toast(context, 'คัดลอกรายการแล้ว วางในแชทได้เลย');
     }
 
     return Column(
@@ -116,15 +112,14 @@ class _BuyTabState extends State<BuyTab> {
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: OutlinedButton(
                         onPressed: chosen.isEmpty ? null : share,
-                        icon: const Icon(Icons.share_outlined),
-                        label: const Text('ส่ง/คัดลอก'),
+                        child: const Text('คัดลอกรายการ'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: FilledButton.icon(
+                      child: FilledButton(
                         onPressed: chosen.isEmpty
                             ? null
                             : () => openSheet(
@@ -146,8 +141,7 @@ class _BuyTabState extends State<BuyTab> {
                                   onError: (m) => toast(context, m, error: true),
                                 ),
                               ),
-                        icon: const Icon(Icons.move_to_inbox_outlined),
-                        label: const Text('ซื้อมาแล้ว'),
+                        child: const Text('ซื้อมาแล้ว'),
                       ),
                     ),
                   ],
@@ -170,7 +164,7 @@ class _BuyTabState extends State<BuyTab> {
             IconButton(
               tooltip: off ? 'เลือก ${p.name}' : 'ไม่ซื้อ ${p.name}',
               onPressed: () => setState(() => off ? skip.remove(p.id) : skip.add(p.id)),
-              icon: Icon(Icons.check, size: 26, color: off ? faint : brand, weight: off ? 300 : 700),
+              icon: Glyph(off ? '○' : '✓', size: 24, color: off ? faint : brand),
             ),
             Expanded(
               child: Column(

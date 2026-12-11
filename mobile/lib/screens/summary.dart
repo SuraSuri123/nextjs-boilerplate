@@ -285,11 +285,10 @@ class _DayViewState extends State<_DayView> {
             if (!s.voided && me!.canVoid)
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
+                child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36)),
                   onPressed: busyId == s.id ? null : () => _cancel(s),
-                  icon: const Icon(Icons.undo, size: 18, color: danger),
-                  label: const Text('ยกเลิกบิล', style: TextStyle(color: danger, fontSize: 14)),
+                  child: const Text('ยกเลิกบิล', style: TextStyle(color: danger, fontSize: 14)),
                 ),
               ),
           ],

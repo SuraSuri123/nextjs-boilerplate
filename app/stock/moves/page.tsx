@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import MoveRow from '@/components/MoveRow';
 import StockTabs from '@/components/StockTabs';
 import { useToast } from '@/components/Toast';
@@ -68,7 +67,7 @@ export default function MovesPage() {
         <div className="space-y-1 px-4 pt-2">
           <div className="flex items-center gap-2">
             <button onClick={() => setTo(addDays(to, -days))} className="icon-btn -ml-2" aria-label="ก่อนหน้า">
-              <ChevronLeft className="h-6 w-6" />
+              <span aria-hidden className="text-2xl leading-none">‹</span>
             </button>
             <p className="flex-1 text-center font-semibold">
               {days === 1 ? dayLabel(to) : `${dayLabel(from)} – ${dayLabel(to)}`}
@@ -79,7 +78,7 @@ export default function MovesPage() {
               className="icon-btn -mr-2"
               aria-label="ถัดไป"
             >
-              <ChevronRight className="h-6 w-6" />
+              <span aria-hidden className="text-2xl leading-none">›</span>
             </button>
           </div>
           <div className="flex gap-4">

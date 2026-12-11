@@ -17,10 +17,6 @@ const qtyFmt = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 3 });
 export const baht = (n: number) => `฿${bahtFmt.format(Number(n) || 0)}`;
 export const qty = (n: number) => qtyFmt.format(Number(n) || 0);
 
-/** Line total in baht, rounded like the database: round(price * qty, 2). */
-export const lineTotal = (price: number, quantity: number) =>
-  Math.round(Number(price) * 100 * Number(quantity)) / 100;
-
 const TZ = 'Asia/Bangkok';
 
 /** Today's date in Thailand as YYYY-MM-DD. */

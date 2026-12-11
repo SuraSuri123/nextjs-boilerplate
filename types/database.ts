@@ -58,11 +58,6 @@ export interface SummaryRow {
   transfer: number;
 }
 
-export interface CartLine {
-  product_id: number;
-  quantity: number;
-}
-
 export interface ProductInput {
   product_id: number | null;
   name: string;

@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Search, Trash2 } from 'lucide-react';
 import Sheet from '@/components/Sheet';
 import { receiveStockBatch } from '@/lib/api';
 import { UNIT_LABELS, baht, errorText, qty } from '@/lib/format';
@@ -81,13 +80,12 @@ export default function BatchReceive({
       }
     >
       <div className="relative mb-3">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="พิมพ์ชื่อหรือรหัสเพื่อเพิ่มสินค้า"
-          className="field pl-10"
+          className="field"
         />
         {matches.length > 0 && (
           <ul className="absolute inset-x-0 top-full z-10 divide-y divide-line border border-ink bg-white">
@@ -130,10 +128,9 @@ export default function BatchReceive({
                   </div>
                   <button
                     onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
-                    aria-label={`ลบ ${p.name}`}
-                    className="icon-btn -m-2 text-slate-400 active:text-red-600"
+                    className="-m-2 px-2 py-2 text-sm text-slate-500 active:text-red-600"
                   >
-                    <Trash2 className="h-5 w-5" />
+                    ลบ
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-2">

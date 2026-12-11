@@ -22,7 +22,11 @@ const csp = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   async redirects() {
-    return [{ source: '/admin', destination: '/summary', permanent: false }];
+    return [
+      // Selling happens in the phone app; the website is the back office.
+      { source: '/', destination: '/stock', permanent: false },
+      { source: '/admin', destination: '/summary', permanent: false },
+    ];
   },
   async headers() {
     return [

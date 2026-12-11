@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { PackagePlus, Pencil, Plus, Search } from 'lucide-react';
 import BatchReceive from '@/components/BatchReceive';
 import ImagePicker from '@/components/ImagePicker';
 import ProductImage from '@/components/ProductImage';
@@ -144,21 +143,19 @@ export default function StockPage() {
         <div className="space-y-1 px-4 pt-3">
           <div className="flex gap-2">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="ค้นหาชื่อ / รหัส"
-                className="field pl-10"
+                className="field"
               />
             </div>
-            <button onClick={() => setOpen('batch')} className="icon-btn" aria-label="รับของเข้าหลายรายการ">
-              <PackagePlus className="h-6 w-6" />
+            <button onClick={() => setOpen('batch')} className="btn-ghost px-3">
+              รับเข้า
             </button>
-            <button onClick={() => setOpen('new')} className="btn-primary px-3" aria-label="เพิ่มสินค้า">
-              <Plus className="h-5 w-5" />
-              <span className="hidden min-[380px]:inline">เพิ่ม</span>
+            <button onClick={() => setOpen('new')} className="btn-primary px-3">
+              เพิ่ม
             </button>
           </div>
           <div className="flex gap-4">
@@ -202,8 +199,8 @@ export default function StockPage() {
           </p>
           <div className="flex items-center gap-1">
             {category && (
-              <button onClick={() => setOpen('rename')} className="icon-btn text-slate-500" aria-label="แก้ชื่อหมวด">
-                <Pencil className="h-4 w-4" />
+              <button onClick={() => setOpen('rename')} className="px-2 py-2 text-sm text-slate-500">
+                แก้ชื่อ
               </button>
             )}
             <select
