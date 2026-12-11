@@ -35,6 +35,13 @@ Map<String, dynamic> _bill() => {
   'sold_at': '2026-12-11T03:00:00Z',
 };
 
+/// A bill as the phone sends it: with what it printed.
+Map<String, dynamic> _printed([String receiptNo = 'V1-000002']) => {
+  ..._bill(),
+  'receipt_no': receiptNo,
+  ...printedTax(receiptNo),
+};
+
 void main() {
   test('VAT split matches the database (supabase/tests/50_vat.sql)', () {
     final v = vatSplit(subtotal: 157, exemptSubtotal: 50, discount: 15.70, total: 141.30, rate: 7);
@@ -83,9 +90,11 @@ void main() {
 
   test('tax invoice mode only on a device with a machine number', () {
     _profile(taxInvoice: true);
-    expect(localSale(_bill()).docKind, 'abb_tax_invoice');
-    expect(localSale(_bill()).posNo, 'E0123456789');
-    expect(localSale({..._bill(), 'receipt_no': 'ZZ-000001'}).docKind, 'receipt');
+    expect(localSale(_printed()).docKind, 'abb_tax_invoice');
+    expect(localSale(_printed()).posNo, 'E0123456789');
+    expect(localSale(_printed('ZZ-000001')).docKind, 'receipt');
+    // queued by an older app version: it printed a receipt
+    expect(localSale(_bill()).docKind, 'receipt');
   });
 
   testWidgets('abbreviated tax invoice shows the tax lines', (t) async {
@@ -96,7 +105,7 @@ void main() {
           body: SingleChildScrollView(
             child: SizedBox(
               width: 300,
-              child: ReceiptView(sale: localSale(_bill()), header: me!.receipt),
+              child: ReceiptView(sale: localSale(_printed()), header: me!.receipt),
             ),
           ),
         ),
@@ -118,7 +127,7 @@ void main() {
           body: SingleChildScrollView(
             child: SizedBox(
               width: 300,
-              child: ReceiptView(sale: localSale(_bill()), header: me!.receipt),
+              child: ReceiptView(sale: localSale(_printed()), header: me!.receipt),
             ),
           ),
         ),

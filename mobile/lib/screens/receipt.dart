@@ -280,7 +280,10 @@ Sale localSale(Map<String, dynamic> p) {
     _ => 0.0,
   };
   // What the phone printed (sent with the bill); older queued bills lack it.
-  final tax = p.containsKey('doc_kind') ? p : printedTax(p['receipt_no'] as String?);
+  // Bills queued by an older app version say nothing: they printed a receipt.
+  final tax = p.containsKey('doc_kind')
+      ? p
+      : {...printedTax(p['receipt_no'] as String?), 'doc_kind': 'receipt', 'pos_no': null};
   final rate = nOrNull(tax['vat_rate']);
   final vat = rate != null
       ? vatSplit(

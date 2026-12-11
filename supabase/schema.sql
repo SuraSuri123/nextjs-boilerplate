@@ -1679,7 +1679,8 @@ begin
   if v_store.receipt_address is null then
     raise exception 'ใส่ที่อยู่ร้านในหน้า "ร้านและใบเสร็จ" ก่อนออกใบกำกับภาษี';
   end if;
-  select * into v_sale from sales where sale_id = p_sale_id and store_id = v_me.store_id;
+  -- locked, so the bill cannot be voided while its invoice is being made
+  select * into v_sale from sales where sale_id = p_sale_id and store_id = v_me.store_id for update;
   if not found then
     raise exception 'ไม่พบรายการขาย';
   end if;

@@ -81,10 +81,20 @@ select tests.eq(checkout_sale(format('{"items":[{"product_id":%s,"quantity":1}],
   'receipt', 'an app that does not ask for a tax invoice (older app) gets a receipt');
 select checkout_sale(format('{"items":[{"product_id":%s,"quantity":2}],"pay":"transfer","receipt_no":"V1-000004","doc_kind":"abb_tax_invoice","pos_no":"E0123456789"}', :soap)::jsonb) as abb \gset
 select tests.eq(:'abb'::jsonb->>'doc_kind', 'abb_tax_invoice', 'with a machine number the bill is an abbreviated tax invoice');
+select tests.eq(checkout_sale(format('{"items":[{"product_id":%s,"quantity":1}],"pay":"cash","receipt_no":"V1-000007","doc_kind":"abb_tax_invoice","pos_no":"E000"}', :soap)::jsonb)->>'doc_kind',
+  'receipt', 'asking with a wrong machine number gives a receipt');
 select tests.eq(:'abb'::jsonb->>'pos_no', 'E0123456789', 'the bill keeps the machine number');
 select tests.eq((:'abb'::jsonb->>'vat_amount')::numeric, 14.00, 'VAT on 214 is 14');
 :as_owner
 select tests.lives($q$select save_store_settings('{"name":"ร้านป้าแดง","receipt_address":"12 ถ.มิตรภาพ","tax_invoice":false}')$q$, 'owner turns tax invoice mode off');
+:as_staff
+select tests.eq(checkout_sale(format('{"items":[{"product_id":%s,"quantity":1}],"pay":"cash","receipt_no":"V1-000008","doc_kind":"abb_tax_invoice","pos_no":"E0123456789"}', :soap)::jsonb)->>'doc_kind',
+  'receipt', 'online, with tax invoice mode off, a bill is a receipt');
+select tests.eq((checkout_sale(format('{"items":[{"product_id":%s,"quantity":1,"unit_price":107}],"pay":"cash","offline":true,"receipt_no":"V2-000004","vat_rate":"abc"}', :soap)::jsonb)->>'vat_rate')::numeric,
+  7.00, 'an offline rate that is not a number falls back to the shop rate');
+select tests.eq((checkout_sale(format('{"items":[{"product_id":%s,"quantity":1,"unit_price":107}],"pay":"cash","offline":true,"receipt_no":"V2-000005","vat_rate":31}', :soap)::jsonb)->>'vat_rate')::numeric,
+  7.00, 'an offline rate above 30 falls back to the shop rate');
+:as_owner
 
 -- offline bills keep what the phone printed
 :as_staff
@@ -145,11 +155,18 @@ select issue_tax_invoice(:vat_sale, '{"buyer_name":"บริษัท ก จ�
 select tests.eq(:'reissued'::jsonb->>'invoice_no', :'th_year' || '-00002', 'reissued invoice gets the next number');
 select tests.eq(:'reissued'::jsonb->>'replaces_no', :'th_year' || '-00001', 'reissued invoice names the one it replaces');
 select tests.eq(:'reissued'::jsonb->>'replaces_reason', 'ชื่อบริษัทผิด', 'and why');
+:as_staff
+select tests.throws(format('select cancel_tax_invoice(%s)', (:'reissued'::jsonb->>'invoice_id')), '%ไม่มีสิทธิ์%', 'staff cannot cancel a tax invoice');
+:as_owner
+select tests.lives($q$select save_store_settings('{"name":"ร้านป้าแดง","receipt_address":"99 ที่อยู่ใหม่"}')$q$, 'owner moves the shop');
+select tests.eq((select s->'tax_invoice'->>'seller_address' from jsonb_array_elements(sales_of_day((now() at time zone 'Asia/Bangkok')::date)) s
+                 where (s->>'sale_id')::bigint = :vat_sale), '12 ถ.มิตรภาพ', 'the invoice keeps the address it was printed with');
+select tests.lives($q$select save_store_settings('{"name":"ร้านป้าแดง","receipt_address":"12 ถ.มิตรภาพ"}')$q$, 'owner puts the address back');
 
 -- monthly output tax
 select vat_report((now() at time zone 'Asia/Bangkok')::date) as rep \gset
--- VAT bills: V1-2 6.30, V1-3 7, V1-5 7, V1-4 14, V1-6 7, V2-1 7, V2-3 exempt 0
-select tests.eq((:'rep'::jsonb->'totals'->>'vat')::numeric, 6.30 + 7 + 7 + 14 + 7 + 7, 'month VAT = sum of VAT bills');
+-- VAT bills: V1-2 6.30, V1-3/5/7/8 7 each, V1-4 14, V1-6 7, V2-1/4/5 7 each, V2-3 exempt 0
+select tests.eq((:'rep'::jsonb->'totals'->>'vat')::numeric, 6.30 + 7 * 4 + 14 + 7 + 7 * 3, 'month VAT = sum of VAT bills');
 select tests.eq((:'rep'::jsonb->'totals'->>'exempt')::numeric, 45.00 + 107.00, 'month exempt sales');
 select tests.ok((:'rep'::jsonb->>'no_vat_bills')::int >= 1, 'bills sold before VAT are counted apart');
 select tests.eq(jsonb_array_length(:'rep'::jsonb->'invoices'), 2, 'report lists issued and cancelled invoices');
@@ -172,7 +189,8 @@ select sale_id as other_sale_for_invoice from sales where receipt_no = 'V1-00000
 :as_owner
 select issue_tax_invoice(:other_sale_for_invoice, '{"buyer_name":"บริษัท ข","buyer_address":"เชียงใหม่"}') is not null;
 :as_db
-insert into stores (store_id, name) values (2, 'ร้านอื่น') on conflict do nothing;
+insert into stores (store_id, name, receipt_address, vat_registered, tax_id)
+values (2, 'ร้านอื่น', '1 ถ.อื่น', true, '3109900123453') on conflict do nothing;
 insert into auth.users values ('00000000-0000-0000-0000-00000000000c', 'other@example.com', null) on conflict do nothing;
 insert into staff (user_id, store_id, username, display_name, role)
 values ('00000000-0000-0000-0000-00000000000c', 2, 'other', 'เจ้าของร้านอื่น', 'owner') on conflict do nothing;
@@ -180,7 +198,7 @@ select invoice_id as live_invoice from tax_invoices where store_id = 1 and cance
 \set as_other 'reset role; set role authenticated; set request.jwt.claim.sub = ''00000000-0000-0000-0000-00000000000c''; set request.jwt.claims = ''{"sub":"00000000-0000-0000-0000-00000000000c","role":"authenticated"}''; set request.headers = ''{"x-forwarded-for":"203.0.113.10"}''; set request.method = ''POST'';'
 :as_other
 select tests.throws(format($q$select issue_tax_invoice(%s, '{"buyer_name":"x","buyer_address":"y"}')$q$, :other_sale_for_invoice),
-  '%VAT%', 'another shop cannot invoice our bill');
+  '%ไม่พบรายการขาย%', 'another (VAT) shop cannot invoice our bill');
 select tests.throws(format('select cancel_tax_invoice(%s)', :live_invoice), '%ไม่พบ%', 'another shop cannot cancel our invoice');
 select tests.throws($q$select save_device('V1', 'x', 'X1')$q$, '%ไม่พบเครื่อง%', 'another shop cannot set our machine number');
 select tests.eq(jsonb_array_length(device_list()), 0, 'another shop sees none of our devices');
