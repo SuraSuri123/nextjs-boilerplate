@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 // Bot check for the Android app: the app opens this page in the phone's
 // WebView and receives the Turnstile token through its "Captcha" channel.
 // Supabase Auth checks the token when the app signs in.
-const TURNSTILE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '';
+// The site key is public (it is in every page that shows the check); the
+// secret key lives only in Supabase Auth settings.
+const TURNSTILE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '0x4AAAAAAGqerEq2irxGTD-n';
 
 type Win = Window & {
   turnstile?: { render: (el: HTMLElement, opts: Record<string, unknown>) => string };

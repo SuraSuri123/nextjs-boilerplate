@@ -55,7 +55,8 @@ jobs:
           KEY: ${{ vars.SUPABASE_KEY }}
         run: |
           if [ -n "$URL" ] && [ -n "$KEY" ]; then
-            printf '{"SUPABASE_URL":"%s","SUPABASE_KEY":"%s"}\n' "$URL" "$KEY" > supabase.json
+            # Keep the other settings (CAPTCHA_URL) from the file.
+            jq --arg u "$URL" --arg k "$KEY" '.SUPABASE_URL = $u | .SUPABASE_KEY = $k' supabase.json > s.json && mv s.json supabase.json
           fi
 
       - name: Release key

@@ -7,7 +7,9 @@ import { errorText } from '@/lib/format';
 // Cloudflare Turnstile: the bot check on sign-in. Supabase Auth verifies the
 // token on its server (Authentication → Attack Protection → CAPTCHA).
 // Left empty, the page signs in without it.
-const TURNSTILE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '';
+// The site key is public (it is in every page that shows the check); the
+// secret key lives only in Supabase Auth settings.
+const TURNSTILE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '0x4AAAAAAGqerEq2irxGTD-n';
 
 type Turnstile = {
   render: (el: HTMLElement, opts: Record<string, unknown>) => string;
