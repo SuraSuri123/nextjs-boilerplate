@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'api.dart';
 import 'outbox.dart';
+import 'layout.dart';
 import 'shift.dart';
 import 'screens/login.dart';
 import 'screens/sell.dart';
@@ -136,18 +137,44 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: IndexedStack(
-          index: tab,
-          children: [
-            SellScreen(store: store),
-            visited.contains(1) ? StockSection(store: store) : const SizedBox(),
-            visited.contains(2) && me!.canViewReports ? const SummaryScreen() : const SizedBox(),
-          ],
+    final pages = IndexedStack(
+      index: tab,
+      children: [
+        SellScreen(store: store),
+        visited.contains(1) ? Readable(child: StockSection(store: store)) : const SizedBox(),
+        visited.contains(2) && me!.canViewReports ? const Readable(child: SummaryScreen()) : const SizedBox(),
+      ],
+    );
+    // Tablets and phones on their side: tabs down the left, so the screen's
+    // height goes to the products.
+    if (useRail(context)) {
+      return Scaffold(
+        body: SafeArea(
+          child: Row(
+            children: [
+              Container(
+                width: 88,
+                decoration: const BoxDecoration(
+                  border: Border(right: BorderSide(color: line)),
+                ),
+                child: Column(
+                  children: [
+                    _navItem(0, 'ขาย', side: true),
+                    _navItem(1, 'สต็อก', side: true),
+                    if (me!.canViewReports) _navItem(2, 'สรุป', side: true),
+                    const Spacer(),
+                    SizedBox(height: 64, child: _accountItem(side: true)),
+                  ],
+                ),
+              ),
+              Expanded(child: pages),
+            ],
+          ),
         ),
-      ),
+      );
+    }
+    return Scaffold(
+      body: SafeArea(bottom: false, child: pages),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: Colors.white,
@@ -172,65 +199,66 @@ class _ShellState extends State<Shell> {
   }
 
   /// Who is signed in, and the way out.
-  Widget _accountItem() {
-    return Expanded(
-      child: InkWell(
-        onTap: () => openSheet(
-          context,
-          (c) => SheetFrame(
-            title: me!.displayName,
-            body: Text(
-              '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
-              style: const TextStyle(color: muted),
-            ),
-            footer: Outbox.instance.pending.isNotEmpty
-                ? const Text(
-                    'ยังมีรายการรอส่งเข้าระบบ ต่อเน็ตให้ส่งครบก่อนจึงออกจากระบบได้',
-                    style: TextStyle(color: danger),
-                  )
-                : OutlinedButton(
-                    onPressed: () async {
-                      Navigator.pop(c);
-                      await signOut();
-                    },
-                    child: const Text('ออกจากระบบ'),
-                  ),
+  Widget _accountItem({bool side = false}) {
+    final item = InkWell(
+      onTap: () => openSheet(
+        context,
+        (c) => SheetFrame(
+          title: me!.displayName,
+          body: Text(
+            '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
+            style: const TextStyle(color: muted),
           ),
+          footer: Outbox.instance.pending.isNotEmpty
+              ? const Text(
+                  'ยังมีรายการรอส่งเข้าระบบ ต่อเน็ตให้ส่งครบก่อนจึงออกจากระบบได้',
+                  style: TextStyle(color: danger),
+                )
+              : OutlinedButton(
+                  onPressed: () async {
+                    Navigator.pop(c);
+                    await signOut();
+                  },
+                  child: const Text('ออกจากระบบ'),
+                ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
               me!.displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 15, color: muted, fontWeight: FontWeight.w500),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+    return side ? item : Expanded(child: item);
   }
 
-  Widget _navItem(int t, String label) {
+  Widget _navItem(int t, String label, {bool side = false}) {
     final on = tab == t;
     final color = on ? brand : muted;
-    return Expanded(
-      child: InkWell(
-        onTap: () => go(t),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              label,
-              style: TextStyle(fontSize: 16, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
-            ),
-            const SizedBox(height: 6),
-            // Underline marks the open tab, like the website's text tabs.
-            Container(height: 2, width: 28, color: on ? brand : Colors.transparent),
-          ],
-        ),
+    final item = InkWell(
+      onTap: () => go(t),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 16, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
+          ),
+          const SizedBox(height: 6),
+          // Underline marks the open tab, like the website's text tabs.
+          Container(height: 2, width: 28, color: on ? brand : Colors.transparent),
+        ],
       ),
     );
+    return side ? SizedBox(height: 72, width: double.infinity, child: item) : Expanded(child: item);
   }
 }

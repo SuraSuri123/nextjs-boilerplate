@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../format.dart';
+import '../layout.dart';
 import '../models.dart';
 import '../outbox.dart';
 import '../shift.dart';
@@ -33,6 +34,10 @@ class _SellScreenState extends State<SellScreen> {
 
   /// product_id -> quantity, in the order they were added
   final Map<int, double> cart = {};
+
+  /// Bills saved since this screen opened: a new number gives the cart
+  /// panel (tablets) a fresh bill id, discount and cash fields.
+  int saved = 0;
 
   ProductStore get store => widget.store;
 
@@ -134,14 +139,25 @@ class _SellScreenState extends State<SellScreen> {
     );
     setState(() {});
     if (sale == null || !mounted) return;
+    await _afterSale(sale);
+  }
+
+  void _clearCart() {
+    setState(cart.clear);
+    _saveCart();
+  }
+
+  /// The bill is saved (or kept on the phone): update stock and the shift,
+  /// empty the cart and show the receipt.
+  Future<void> _afterSale(Sale sale) async {
     if (sale.queued) {
       await store.applyLocalSale({for (final (p, q) in lines) p.id: q});
     } else {
       store.refresh();
     }
     await ShiftStore.instance.addSale(sale.cash, sale.transfer);
-    setState(cart.clear);
-    _saveCart();
+    setState(() => saved++);
+    _clearCart();
     if (!mounted) return;
     await Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
@@ -165,6 +181,44 @@ class _SellScreenState extends State<SellScreen> {
     final ls = lines;
     final count = ls.fold(0.0, (s, l) => s + (l.$1.isKg ? 1 : l.$2));
 
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Tablets: the cart stays open beside the products.
+        if (box.maxWidth >= splitFrom) {
+          return Row(
+            children: [
+              Expanded(child: _products(cats, q, shown, products, panel: true)),
+              Container(
+                width: (box.maxWidth * 0.38).clamp(340.0, 440.0),
+                decoration: const BoxDecoration(
+                  border: Border(left: BorderSide(color: line)),
+                ),
+                child: _CartSheet(
+                  key: ValueKey(saved),
+                  panel: true,
+                  lines: () => lines,
+                  onQty: setQty,
+                  onFailed: store.refresh,
+                  onClear: ls.isEmpty ? null : _clearCart,
+                  onSaved: _afterSale,
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            Expanded(child: _products(cats, q, shown, products, panel: false)),
+            if (ls.isNotEmpty) _cartBar(count),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Search, categories and the product grid.
+  Widget _products(List<String> cats, String q, List<Product> shown, List<Product> products, {required bool panel}) {
+    final wide = MediaQuery.sizeOf(context).width >= railFrom;
     return Column(
       children: [
         Container(
@@ -220,10 +274,11 @@ class _SellScreenState extends State<SellScreen> {
                       if (store.error != null)
                         SliverToBoxAdapter(child: ErrorLine('โหลดสินค้าไม่สำเร็จ: ${store.error}')),
                       SliverPadding(
-                        padding: EdgeInsets.only(bottom: ls.isEmpty ? 16 : 80),
+                        padding: const EdgeInsets.only(bottom: 16),
                         sliver: SliverGrid(
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 132,
+                          // Bigger buttons on tablets, where there is room.
+                          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: wide ? 156 : 132,
                             childAspectRatio: 0.74,
                           ),
                           delegate: SliverChildBuilderDelegate(
@@ -241,38 +296,41 @@ class _SellScreenState extends State<SellScreen> {
                   ),
           ),
         ),
-        if (ls.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Material(
-              color: brand,
-              child: InkWell(
-                onTap: _openCart,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                  child: Row(
-                    children: [
-                      Text(
-                        'ตะกร้า ${qty(count)} ชิ้น',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16),
-                      ),
-                      const Spacer(),
-                      Text(
-                        'ชำระเงิน ${baht(subtotal)}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 18,
-                          fontFeatures: tabular,
-                        ),
-                      ),
-                    ],
+      ],
+    );
+  }
+
+  /// Phones: the cart is one bar under the products; tap it to pay.
+  Widget _cartBar(double count) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: brand,
+        child: InkWell(
+          onTap: _openCart,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Row(
+              children: [
+                Text(
+                  'ตะกร้า ${qty(count)} ชิ้น',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16),
+                ),
+                const Spacer(),
+                Text(
+                  'ชำระเงิน ${baht(subtotal)}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 18,
+                    fontFeatures: tabular,
                   ),
                 ),
-              ),
+              ],
             ),
           ),
-      ],
+        ),
+      ),
     );
   }
 }
@@ -467,11 +525,25 @@ class _ProductTile extends StatelessWidget {
 
 /// The cart, the discount, how the customer pays, then save.
 /// Pops with the saved bill.
+///
+/// As a [panel] (tablets) it stays on screen beside the products and hands
+/// the saved bill to [onSaved] instead of closing.
 class _CartSheet extends StatefulWidget {
   final List<(Product, double)> Function() lines;
   final void Function(Product, double) onQty;
   final VoidCallback onFailed;
-  const _CartSheet({required this.lines, required this.onQty, required this.onFailed});
+  final bool panel;
+  final VoidCallback? onClear;
+  final Future<void> Function(Sale)? onSaved;
+  const _CartSheet({
+    super.key,
+    required this.lines,
+    required this.onQty,
+    required this.onFailed,
+    this.panel = false,
+    this.onClear,
+    this.onSaved,
+  });
   @override
   State<_CartSheet> createState() => _CartSheetState();
 }
@@ -536,7 +608,11 @@ class _CartSheetState extends State<_CartSheet> {
       sale = localSale(offline);
     }
     if (!mounted) return;
-    Navigator.pop(context, sale);
+    if (widget.panel) {
+      await widget.onSaved!(sale);
+    } else {
+      Navigator.pop(context, sale);
+    }
   }
 
   @override
@@ -575,13 +651,20 @@ class _CartSheetState extends State<_CartSheet> {
 
     return SheetFrame(
       title: 'ตะกร้า',
+      panel: widget.panel,
+      action: widget.panel && widget.onClear != null
+          ? TextButton(
+              onPressed: saving ? null : widget.onClear,
+              child: const Text('ล้าง', style: TextStyle(color: muted)),
+            )
+          : null,
       footer: FilledButton(
         onPressed: saving || lines.isEmpty || short || mixedBad ? null : () => _save(total, cashPart, got),
         style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         child: Text(saving ? 'กำลังบันทึก…' : 'บันทึกการขาย ${baht(total)}'),
       ),
       body: lines.isEmpty
-          ? const EmptyText('ยังไม่มีสินค้า')
+          ? EmptyText(widget.panel ? 'แตะสินค้าทางซ้ายเพื่อใส่ตะกร้า' : 'ยังไม่มีสินค้า')
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
