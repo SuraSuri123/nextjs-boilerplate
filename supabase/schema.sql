@@ -1547,6 +1547,11 @@ begin
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     grant usage on schema private to anon, authenticated;
     grant execute on function private.check_request() to anon, authenticated;
+    -- The rate limit runs before every API call, also the Edge Function's
+    -- admin calls (service_role); without this they all fail.
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+      grant execute on function private.check_request() to service_role;
+    end if;
     grant execute on function private.can_edit_photos(text) to authenticated;
 
     grant execute on function my_profile() to authenticated;
