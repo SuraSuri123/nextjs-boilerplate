@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import BottomNav from '@/components/BottomNav';
+import BottomNav, { SideNav } from '@/components/BottomNav';
 import { myProfile, signOut } from '@/lib/api';
 import { errorText } from '@/lib/format';
 import type { Profile } from '@/types/database';
@@ -58,7 +58,14 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   if (!me) return <div className="p-6 text-center text-slate-500">กำลังโหลด…</div>;
   return (
     <ProfileContext.Provider value={me}>
-      <div className="mx-auto min-h-dvh max-w-xl pb-[calc(4rem+env(safe-area-inset-bottom))]">{children}</div>
+      {/* Phones: one column over the bottom tabs. From 768px: tabs on the left
+          and a wider column, still short enough to read a row at a glance. */}
+      <div className="md:pl-52">
+        <div className="mx-auto min-h-dvh max-w-xl pb-[calc(4rem+env(safe-area-inset-bottom))] md:max-w-3xl md:pb-8">
+          {children}
+        </div>
+      </div>
+      <SideNav shop={me.store_name} owner={me.display_name} />
       <BottomNav />
     </ProfileContext.Provider>
   );

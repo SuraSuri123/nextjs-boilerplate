@@ -137,8 +137,8 @@ export default function BuyPage() {
       </main>
 
       {list.length > 0 && (
-        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-line bg-white">
-          <div className="mx-auto max-w-xl space-y-2 px-4 py-3">
+        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-line bg-white md:bottom-0 md:left-52">
+          <div className="mx-auto max-w-xl space-y-2 px-4 py-3 md:max-w-3xl">
             <p className="text-sm text-slate-600">
               {chosen.length} รายการ · ทุนโดยประมาณ <span className="font-semibold text-ink">{baht(cost)}</span>
             </p>

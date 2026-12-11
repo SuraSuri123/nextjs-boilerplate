@@ -154,18 +154,23 @@ Future<T?> openSheet<T>(BuildContext context, Widget Function(BuildContext) buil
 
 /// Title with a close button, a scrolling body, and an optional footer pinned
 /// under it (stays above the keyboard).
+///
+/// With [panel] it fills a fixed side panel instead (tablets): full height
+/// and no close button.
 class SheetFrame extends StatelessWidget {
   final String title;
   final Widget body;
   final Widget? footer;
-  const SheetFrame({super.key, required this.title, required this.body, this.footer});
+  final bool panel;
+  final Widget? action;
+  const SheetFrame({super.key, required this.title, required this.body, this.footer, this.panel = false, this.action});
 
   @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
+      constraints: BoxConstraints(maxHeight: panel ? double.infinity : MediaQuery.of(context).size.height * 0.92),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: panel ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
@@ -186,14 +191,20 @@ class SheetFrame extends StatelessWidget {
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('ปิด', style: TextStyle(color: muted)),
-                ),
+                ?action,
+                if (!panel)
+                  TextButton(
+                    // Respects a sheet that may not close right now (saving).
+                    onPressed: () => Navigator.maybePop(context),
+                    child: const Text('ปิด', style: TextStyle(color: muted)),
+                  )
+                else if (action == null)
+                  const SizedBox(height: 48),
               ],
             ),
           ),
           Flexible(
+            fit: panel ? FlexFit.tight : FlexFit.loose,
             child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 16), child: body),
           ),
           if (footer != null)

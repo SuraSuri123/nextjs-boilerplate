@@ -43,6 +43,9 @@ class Outbox extends ChangeNotifier {
   /// False after a send failed for lack of internet; true after one worked.
   bool online = true;
   bool sending = false;
+
+  /// Bills on their way right now (not queued yet): signing out waits for them.
+  int salesInFlight = 0;
   Timer? _timer;
 
   /// Called after something was sent, so screens can reload from the database.

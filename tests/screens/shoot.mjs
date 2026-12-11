@@ -32,14 +32,28 @@ function watch(page, where) {
       problems.push(`${where}: ${r.status()} ${new URL(r.url()).pathname}`);
     }
   });
+  page.on('requestfailed', (r) => {
+    // Leaving a page cancels its calls (ERR_ABORTED); photos are not checked.
+    if (!r.url().startsWith(API) || r.url().includes('/storage/')) return;
+    if ((r.failure()?.errorText ?? '').includes('ERR_ABORTED')) return;
+    problems.push(`${where}: no answer from ${new URL(r.url()).pathname}`);
+  });
   page.on('pageerror', (e) => problems.push(`${where}: page error ${e.message}`));
+  // A screen that never reached the database (say, stuck on sign-in) is a failure too.
+  let answered = 0;
+  page.on('response', (r) => {
+    if (r.url().startsWith(API) && r.url().includes('/rpc/my_profile') && r.status() < 400) answered++;
+  });
+  return () => {
+    if (!answered) problems.push(`${where}: never loaded the signed-in profile`);
+  };
 }
 
 if (WEB) {
   for (const size of SIZES) {
     const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     const page = await ctx.newPage();
-    watch(page, `web ${size.name}`);
+    const reached = watch(page, `web ${size.name}`);
     // Cloudflare's check only works on the real site: a stand-in widget
     // that passes at once, so sign-in can go ahead here.
     await ctx.route('https://challenges.cloudflare.com/**', (route) =>
@@ -69,6 +83,7 @@ if (WEB) {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (wide > 1) warnings.push(`web ${size.name} ${path}: ${wide}px wider than the screen`);
     }
+    reached();
     await ctx.close();
   }
 }
@@ -81,7 +96,7 @@ if (APP) {
   for (const size of SIZES.filter((s) => s.name !== 'desktop')) {
     const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     const page = await ctx.newPage();
-    watch(page, `app ${size.name}`);
+    const reached = watch(page, `app ${size.name}`);
     await page.goto(APP);
     await page.evaluate((s) => {
       localStorage.clear();
@@ -90,12 +105,23 @@ if (APP) {
     await page.reload();
     await page.waitForTimeout(6000);
     await page.screenshot({ path: `${out}/app-${size.name}-1-sell.png` });
-    // The owner's bottom tabs: sell, stock, summary, account (equal parts).
+    if (size.width >= 900) {
+      // Cart open beside the products: water twice and a coke (the first
+      // tile is rice by the kilo, which asks for a weight instead).
+      for (const x of [293, 293, 438]) await page.mouse.click(x, 190);
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: `${out}/app-${size.name}-1b-cart.png` });
+    }
+    // The owner's tabs: sell, stock, summary, account. Phones have them along
+    // the bottom in equal parts; from 600px wide they run down the left side,
+    // 72px each (mobile/lib/layout.dart, main.dart).
     for (const [i, name] of [[1, '2-stock'], [2, '3-summary']]) {
-      await page.mouse.click((size.width / 4) * (i + 0.5), size.height - 25);
+      if (size.width >= 600) await page.mouse.click(44, 72 * i + 36);
+      else await page.mouse.click((size.width / 4) * (i + 0.5), size.height - 25);
       await page.waitForTimeout(2000);
       await page.screenshot({ path: `${out}/app-${size.name}-${name}.png` });
     }
+    reached();
     await ctx.close();
   }
 }

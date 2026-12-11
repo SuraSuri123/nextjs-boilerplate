@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../format.dart';
+import '../layout.dart';
 import '../models.dart';
 import '../outbox.dart';
 import '../shift.dart';
@@ -13,10 +15,14 @@ import 'receipt.dart';
 import 'shift_sheet.dart';
 
 const _cartKey = 'stock_cart_v1';
+
+/// How the customer pays, as the cart showed it when save was pressed.
+typedef _Pay = ({String pay, double discount, double total, double cashPart, double? got});
 const _all = 'ทั้งหมด';
 
 double _step(Product p) => p.isKg ? 0.1 : 1;
 double _roundQty(Product p, double v) => p.isKg ? (v * 1000).round() / 1000 : v.roundToDouble();
+double _roundQty1000(double v) => (v * 1000).round() / 1000;
 
 /// Point of sale: a grid of product buttons by category. Tap to add one,
 /// press and hold to type an amount. Pay, then the receipt shows.
@@ -33,6 +39,21 @@ class _SellScreenState extends State<SellScreen> {
 
   /// product_id -> quantity, in the order they were added
   final Map<int, double> cart = {};
+
+  /// Bills started since this screen opened: a new number gives the cart
+  /// panel (tablets) fresh discount and cash fields.
+  int saved = 0;
+
+  /// The bill being put together and saved. Its id and receipt number stay
+  /// the same until it is saved or the cart is emptied, whichever cart view
+  /// (sheet or panel, before or after the screen turned) sends it, so
+  /// sending it again is saved once by the database.
+  String billId = newClientId();
+  String? receiptNo;
+
+  /// True while a bill is on its way: every cart view shows it and nothing in
+  /// the cart can change until it is done.
+  final saving = ValueNotifier<bool>(false);
 
   ProductStore get store => widget.store;
 
@@ -51,6 +72,7 @@ class _SellScreenState extends State<SellScreen> {
     Outbox.instance.removeListener(_changed);
     ShiftStore.instance.removeListener(_changed);
     search.dispose();
+    saving.dispose();
     super.dispose();
   }
 
@@ -61,8 +83,16 @@ class _SellScreenState extends State<SellScreen> {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cartKey);
       if (raw == null) return;
-      final list = jsonDecode(raw) as List;
+      // Saved with the bill's id and receipt number (an older version saved
+      // the lines alone), so a bill saved just before the app closed is not
+      // sent again under a new id.
+      final saved = jsonDecode(raw);
+      final list = (saved is Map ? saved['lines'] : saved) as List;
       setState(() {
+        if (saved is Map && saved['bill_id'] is String) {
+          billId = saved['bill_id'] as String;
+          receiptNo = saved['receipt_no'] as String?;
+        }
         for (final l in list) {
           cart[i(l['product_id'])] = n(l['quantity']);
         }
@@ -76,9 +106,13 @@ class _SellScreenState extends State<SellScreen> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _cartKey,
-      jsonEncode([
-        for (final e in cart.entries) {'product_id': e.key, 'quantity': e.value},
-      ]),
+      jsonEncode({
+        'bill_id': billId,
+        'receipt_no': receiptNo,
+        'lines': [
+          for (final e in cart.entries) {'product_id': e.key, 'quantity': e.value},
+        ],
+      }),
     );
   }
 
@@ -94,7 +128,21 @@ class _SellScreenState extends State<SellScreen> {
 
   double get subtotal => lines.fold(0.0, (s, l) => s + lineTotal(l.$1.price, l.$2));
 
+  /// A new customer: new bill id and receipt number, empty cart fields.
+  void _newBill() {
+    saved++;
+    billId = newClientId();
+    receiptNo = null;
+  }
+
+  bool _busy() {
+    if (!saving.value) return false;
+    toast(context, 'กำลังบันทึกบิล รอสักครู่');
+    return true;
+  }
+
   void setQty(Product p, double v) {
+    if (_busy()) return;
     // Offline the stock on this phone may be out of date, so selling more is
     // allowed (with a warning); the database flags it for a stock count.
     final offline = !Outbox.instance.online;
@@ -102,6 +150,8 @@ class _SellScreenState extends State<SellScreen> {
     setState(() {
       if (q <= 0) {
         cart.remove(p.id);
+        // An emptied cart is a new customer: the cart panel starts over too.
+        if (cart.isEmpty) _newBill();
       } else {
         cart[p.id] = q;
       }
@@ -111,6 +161,7 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   void tapProduct(Product p) {
+    if (_busy()) return;
     if (p.isOut && Outbox.instance.online) {
       toast(context, '${p.name} หมดแล้ว', error: true);
       return;
@@ -123,28 +174,119 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   Future<void> _amount(Product p) async {
+    if (_busy()) return;
     final v = await openSheet<double>(context, (_) => _AmountSheet(product: p, current: cart[p.id] ?? 0));
     if (v != null) setQty(p, v);
   }
 
+  /// The cart sheet while it is open (phones), so a saved bill closes it and
+  /// nothing else.
+  Route<dynamic>? _cartRoute;
+
   Future<void> _openCart() async {
-    final sale = await openSheet<Sale>(
-      context,
-      (_) => _CartSheet(lines: () => lines, onQty: setQty, onFailed: store.refresh),
-    );
+    await openSheet<void>(context, (c) {
+      _cartRoute = ModalRoute.of(c);
+      return _CartSheet(lines: () => lines, onQty: setQty, saving: saving, onSave: _saveBill);
+    });
+    _cartRoute = null;
+    if (mounted) setState(() {});
+  }
+
+  void _clearCart() {
+    if (_busy()) return;
+    setState(() {
+      cart.clear();
+      _newBill();
+    });
+    _saveCart();
+  }
+
+  /// Saves straight to the database when there is internet. Without it (or
+  /// while older work is still waiting to be sent) the bill is kept on the
+  /// phone and sent later; the receipt shows it as waiting.
+  Future<void> _saveBill(_Pay f) async {
+    if (saving.value) return;
+    final ls = lines;
+    if (ls.isEmpty) return;
+    final sold = <int, double>{for (final (p, q) in ls) p.id: q};
+    saving.value = true;
+    Outbox.instance.salesInFlight++;
     setState(() {});
-    if (sale == null || !mounted) return;
+    try {
+      if (receiptNo == null) {
+        receiptNo = await nextReceiptNo();
+        await _saveCart(); // keeps the bill id and number if the app closes now
+      }
+      final payload = <String, dynamic>{
+        'items': [
+          for (final (p, q) in ls)
+            {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
+        ],
+        'pay': f.pay,
+        'discount': f.discount,
+        if (f.pay == 'mixed') 'transfer': round2(f.total - f.cashPart),
+        if (f.cashPart > 0 && f.got != null) 'cash_received': f.got,
+        'client_id': billId,
+        'receipt_no': receiptNo,
+        'shift_id': ?ShiftStore.instance.id,
+        'sold_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      final ob = Outbox.instance;
+      Sale sale;
+      try {
+        if (ob.pending.isNotEmpty) throw const _KeepOnPhone();
+        sale = await sendSale(payload).timeout(const Duration(seconds: 8));
+        ob.online = true;
+      } catch (e) {
+        if (Outbox.isRefusal(e)) {
+          // The cart stays as it is; fix it and save again (same bill id).
+          store.refresh();
+          if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
+          return;
+        }
+        if (e is! _KeepOnPhone) ob.online = false;
+        final offline = {...payload, 'offline': true};
+        await ob.add('sale', offline);
+        sale = localSale(offline);
+      }
+      await _afterSale(sale, sold);
+    } catch (e) {
+      if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
+    } finally {
+      Outbox.instance.salesInFlight--;
+      if (mounted) {
+        saving.value = false;
+        setState(() {});
+      }
+    }
+  }
+
+  /// The bill is saved (or kept on the phone): take what was sold out of the
+  /// cart, start the next bill, update stock and the shift, show the receipt.
+  Future<void> _afterSale(Sale sale, Map<int, double> sold) async {
+    for (final e in sold.entries) {
+      final left = _roundQty1000((cart[e.key] ?? 0) - e.value);
+      if (left <= 0) {
+        cart.remove(e.key);
+      } else {
+        cart[e.key] = left;
+      }
+    }
+    _newBill();
+    if (mounted) setState(() {});
+    await _saveCart();
     if (sale.queued) {
-      await store.applyLocalSale({for (final (p, q) in lines) p.id: q});
+      await store.applyLocalSale(sold);
     } else {
       store.refresh();
     }
     await ShiftStore.instance.addSale(sale.cash, sale.transfer);
-    setState(cart.clear);
-    _saveCart();
     if (!mounted) return;
-    await Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
+    // Close the cart sheet (phones) if it is open, then show the receipt.
+    final nav = Navigator.of(context);
+    final sheet = _cartRoute;
+    if (sheet != null && sheet.isActive) nav.removeRoute(sheet);
+    nav.push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
   }
 
   @override
@@ -165,114 +307,177 @@ class _SellScreenState extends State<SellScreen> {
     final ls = lines;
     final count = ls.fold(0.0, (s, l) => s + (l.$1.isKg ? 1 : l.$2));
 
-    return Column(
-      children: [
-        Container(
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: line)),
-          ),
-          child: Column(
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Tablets: the cart stays open beside the products.
+        if (MediaQuery.sizeOf(context).width >= splitFrom) {
+          return Row(
             children: [
-              _statusBar(),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: TextField(
-                  controller: search,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'ค้นหาสินค้า / รหัส',
-                    suffixIcon: search.text.isEmpty
-                        ? null
-                        : TextButton(
-                            onPressed: () => setState(search.clear),
-                            child: const Text('ล้าง', style: TextStyle(color: muted)),
-                          ),
-                  ),
+              Expanded(child: _products(cats, q, shown, products, panel: true)),
+              Container(
+                width: (box.maxWidth * 0.38).clamp(340.0, 440.0),
+                decoration: const BoxDecoration(
+                  border: Border(left: BorderSide(color: line)),
+                ),
+                child: _CartSheet(
+                  key: ValueKey(saved),
+                  panel: true,
+                  lines: () => lines,
+                  onQty: setQty,
+                  saving: saving,
+                  onSave: _saveBill,
+                  onClear: ls.isEmpty ? null : _clearCart,
                 ),
               ),
-              if (cats.length > 2 && q.isEmpty)
-                TextTabs<String>(
-                  items: [for (final c in cats) (c, c)],
-                  selected: category,
-                  onTap: (c) => setState(() => category = c),
-                  fontSize: 15,
-                )
-              else
-                const SizedBox(height: 8),
             ],
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            color: brand,
-            onRefresh: store.refresh,
-            child: store.loading
-                ? ListView(children: const [LoadingRows()])
-                : shown.isEmpty
-                ? ListView(
-                    children: [
-                      if (store.error != null) ErrorLine('โหลดสินค้าไม่สำเร็จ: ${store.error}'),
-                      EmptyText(products.isEmpty ? 'ยังไม่มีสินค้า เพิ่มได้ที่แท็บ "สต็อก"' : 'ไม่พบสินค้า'),
-                    ],
-                  )
-                : CustomScrollView(
-                    slivers: [
-                      if (store.error != null)
-                        SliverToBoxAdapter(child: ErrorLine('โหลดสินค้าไม่สำเร็จ: ${store.error}')),
-                      SliverPadding(
-                        padding: EdgeInsets.only(bottom: ls.isEmpty ? 16 : 80),
-                        sliver: SliverGrid(
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 132,
-                            childAspectRatio: 0.74,
-                          ),
-                          delegate: SliverChildBuilderDelegate(
-                            (_, k) => _ProductTile(
-                              product: shown[k],
-                              inCart: cart[shown[k].id],
-                              onTap: () => tapProduct(shown[k]),
-                              onHold: shown[k].isOut ? null : () => _amount(shown[k]),
-                            ),
-                            childCount: shown.length,
-                          ),
-                        ),
+          );
+        }
+        return Column(
+          children: [
+            Expanded(child: _products(cats, q, shown, products, panel: false)),
+            // Hidden only while the keyboard leaves almost no room.
+            if (ls.isNotEmpty && box.maxHeight >= 200) _cartBar(count),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Search, categories and the product grid.
+  Widget _products(List<String> cats, String q, List<Product> shown, List<Product> products, {required bool panel}) {
+    final wide = MediaQuery.sizeOf(context).width >= railFrom;
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Very little height (a phone on its side with the keyboard up): keep
+        // only the search box over the products.
+        final short = box.maxHeight < 260;
+        return Column(
+          children: [
+            Container(
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: line)),
+              ),
+              child: Column(
+                children: [
+                  if (!short) _statusBar(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      controller: search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'ค้นหาสินค้า / รหัส',
+                        suffixIcon: search.text.isEmpty
+                            ? null
+                            : TextButton(
+                                onPressed: () => setState(search.clear),
+                                child: const Text('ล้าง', style: TextStyle(color: muted)),
+                              ),
                       ),
-                    ],
+                    ),
                   ),
-          ),
-        ),
-        if (ls.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Material(
-              color: brand,
-              child: InkWell(
-                onTap: _openCart,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                  child: Row(
-                    children: [
-                      Text(
-                        'ตะกร้า ${qty(count)} ชิ้น',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16),
-                      ),
-                      const Spacer(),
-                      Text(
-                        'ชำระเงิน ${baht(subtotal)}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 18,
-                          fontFeatures: tabular,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                  if (short)
+                    const SizedBox(height: 4)
+                  else if (cats.length > 2 && q.isEmpty)
+                    TextTabs<String>(
+                      items: [for (final c in cats) (c, c)],
+                      selected: category,
+                      onTap: (c) => setState(() => category = c),
+                      fontSize: 15,
+                    )
+                  else
+                    const SizedBox(height: 8),
+                ],
               ),
             ),
+            Expanded(
+              child: RefreshIndicator(
+                color: brand,
+                onRefresh: store.refresh,
+                child: store.loading
+                    ? ListView(children: const [LoadingRows()])
+                    : shown.isEmpty
+                    ? ListView(
+                        children: [
+                          if (store.error != null) ErrorLine('โหลดสินค้าไม่สำเร็จ: ${store.error}'),
+                          EmptyText(products.isEmpty ? 'ยังไม่มีสินค้า เพิ่มได้ที่แท็บ "สต็อก"' : 'ไม่พบสินค้า'),
+                        ],
+                      )
+                    : CustomScrollView(
+                        slivers: [
+                          if (store.error != null)
+                            SliverToBoxAdapter(child: ErrorLine('โหลดสินค้าไม่สำเร็จ: ${store.error}')),
+                          SliverPadding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            sliver: SliverGrid(
+                              // Bigger buttons on tablets, where there is room.
+                              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: wide ? 156 : 132,
+                                childAspectRatio: 0.74,
+                              ),
+                              delegate: SliverChildBuilderDelegate(
+                                (_, k) => _ProductTile(
+                                  product: shown[k],
+                                  inCart: cart[shown[k].id],
+                                  onTap: () => tapProduct(shown[k]),
+                                  onHold: shown[k].isOut ? null : () => _amount(shown[k]),
+                                ),
+                                childCount: shown.length,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Phones: the cart is one bar under the products; tap it to pay.
+  Widget _cartBar(double count) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: brand,
+        child: InkWell(
+          onTap: _openCart,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'ตะกร้า ${qty(count)} ชิ้น',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16),
+                  ),
+                ),
+                // A big total on a narrow phone shrinks rather than spill over.
+                Flexible(
+                  flex: 2,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'ชำระเงิน ${baht(subtotal)}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 18,
+                        fontFeatures: tabular,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-      ],
+        ),
+      ),
     );
   }
 }
@@ -320,7 +525,7 @@ extension on _SellScreenState {
           child: Row(
             children: [
               TextButton(
-                onPressed: () => openSheet<void>(context, (_) => const ShiftSheet()),
+                onPressed: saving.value ? null : () => openSheet<void>(context, (_) => const ShiftSheet()),
                 child: Text(
                   shift.isOpen ? 'กะเปิดตั้งแต่ ${timeLabel(shift.current!['opened_at'] as String)}' : 'เปิดกะ',
                   style: link,
@@ -328,7 +533,7 @@ extension on _SellScreenState {
               ),
               const Spacer(),
               TextButton(
-                onPressed: () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
+                onPressed: saving.value ? null : () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
                 child: const Text('บิลวันนี้', style: link),
               ),
             ],
@@ -465,13 +670,27 @@ class _ProductTile extends StatelessWidget {
   }
 }
 
-/// The cart, the discount, how the customer pays, then save.
-/// Pops with the saved bill.
+/// The cart, the discount, how the customer pays, then save. Saving itself
+/// (and the bill's id) belongs to the selling screen: closing this sheet or
+/// turning the screen does not lose or repeat a bill.
+///
+/// As a [panel] (tablets) it stays on screen beside the products.
 class _CartSheet extends StatefulWidget {
   final List<(Product, double)> Function() lines;
   final void Function(Product, double) onQty;
-  final VoidCallback onFailed;
-  const _CartSheet({required this.lines, required this.onQty, required this.onFailed});
+  final ValueListenable<bool> saving;
+  final void Function(_Pay) onSave;
+  final bool panel;
+  final VoidCallback? onClear;
+  const _CartSheet({
+    super.key,
+    required this.lines,
+    required this.onQty,
+    required this.saving,
+    required this.onSave,
+    this.panel = false,
+    this.onClear,
+  });
   @override
   State<_CartSheet> createState() => _CartSheetState();
 }
@@ -481,66 +700,27 @@ class _CartSheetState extends State<_CartSheet> {
   final discount = TextEditingController();
   final received = TextEditingController();
   final transfer = TextEditingController();
-  bool saving = false;
 
-  /// Kept for the whole time this sheet is open: pressing save again after a
-  /// lost connection sends the same bill, which the database saves only once.
-  final clientId = newClientId();
-  String? receiptNo;
+  @override
+  void initState() {
+    super.initState();
+    widget.saving.addListener(_changed);
+  }
 
   @override
   void dispose() {
+    widget.saving.removeListener(_changed);
     discount.dispose();
     received.dispose();
     transfer.dispose();
     super.dispose();
   }
 
-  /// Saves straight to the database when there is internet. Without it (or
-  /// while older work is still waiting to be sent) the bill is kept on the
-  /// phone and sent later; the receipt shows it as waiting.
-  Future<void> _save(double total, double cashPart, double? got) async {
-    setState(() => saving = true);
-    receiptNo ??= await nextReceiptNo();
-    final payload = <String, dynamic>{
-      'items': [
-        for (final (p, q) in widget.lines())
-          {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
-      ],
-      'pay': pay,
-      'discount': round2((parseNum(discount.text) ?? 0).clamp(0, double.infinity)),
-      if (pay == 'mixed') 'transfer': round2(total - cashPart),
-      if (cashPart > 0 && got != null) 'cash_received': got,
-      'client_id': clientId,
-      'receipt_no': receiptNo,
-      'shift_id': ?ShiftStore.instance.id,
-      'sold_at': DateTime.now().toUtc().toIso8601String(),
-    };
-    final ob = Outbox.instance;
-    Sale sale;
-    try {
-      if (ob.pending.isNotEmpty) throw const _KeepOnPhone();
-      sale = await sendSale(payload).timeout(const Duration(seconds: 8));
-      ob.online = true;
-    } catch (e) {
-      if (Outbox.isRefusal(e)) {
-        if (!mounted) return;
-        setState(() => saving = false);
-        toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
-        widget.onFailed();
-        return;
-      }
-      if (e is! _KeepOnPhone) ob.online = false;
-      final offline = {...payload, 'offline': true};
-      await ob.add('sale', offline);
-      sale = localSale(offline);
-    }
-    if (!mounted) return;
-    Navigator.pop(context, sale);
-  }
+  void _changed() => setState(() {});
 
   @override
   Widget build(BuildContext context) {
+    final saving = widget.saving.value;
     final lines = widget.lines();
     final subtotal = lines.fold(0.0, (s, l) => s + lineTotal(l.$1.price, l.$2));
     final disc = round2((parseNum(discount.text) ?? 0).clamp(0, double.infinity));
@@ -573,133 +753,163 @@ class _CartSheetState extends State<_CartSheet> {
       if (cashPart > 100) ((cashPart / 100).ceil() * 100).toDouble(),
     }.toList()..sort();
 
-    return SheetFrame(
-      title: 'ตะกร้า',
-      footer: FilledButton(
-        onPressed: saving || lines.isEmpty || short || mixedBad ? null : () => _save(total, cashPart, got),
-        style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-        child: Text(saving ? 'กำลังบันทึก…' : 'บันทึกการขาย ${baht(total)}'),
-      ),
-      body: lines.isEmpty
-          ? const EmptyText('ยังไม่มีสินค้า')
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (p, q) in lines) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              p.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              '${baht(p.price)}/${p.unitText} · รวม ${baht(lineTotal(p.price, q))}',
-                              style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () {
-                          widget.onQty(p, q - _step(p));
-                          setState(() {});
-                        },
-                        icon: const Glyph('−', size: 26, color: brand),
-                        tooltip: 'ลด',
-                      ),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 36),
-                        child: Text(
-                          qty(q),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, fontFeatures: tabular),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () {
-                          widget.onQty(p, q + _step(p));
-                          setState(() {});
-                        },
-                        icon: const Glyph('+', size: 26, color: brand),
-                        tooltip: 'เพิ่ม',
-                      ),
-                    ],
-                  ),
-                  const Divider(),
-                ],
-                const SizedBox(height: 10),
-                Labeled('ส่วนลดทั้งบิล (บาท)', NumField(discount, hint: '0', onChanged: (_) => setState(() {}))),
-                const SizedBox(height: 14),
-                ChoiceGrid<String>(
-                  items: [for (final e in paymentLabels.entries) (e.key, e.value)],
-                  columns: 3,
-                  selected: pay,
-                  onTap: (v) => setState(() => pay = v),
-                ),
-                const SizedBox(height: 14),
-                if (pay == 'mixed') ...[
-                  Labeled('ส่วนที่โอน (บาท)', NumField(transfer, hint: '0', onChanged: (_) => setState(() {}))),
-                  const SizedBox(height: 4),
-                  Text(
-                    mixedBad ? 'ใส่ยอดโอนที่น้อยกว่ายอดสุทธิ' : 'ส่วนที่เป็นเงินสด ${baht(cashPart)}',
-                    style: TextStyle(fontSize: 14, color: mixedBad ? danger : muted),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                if (cashPart > 0) ...[
-                  Labeled(
-                    'รับเงินสดมา (บาท)',
-                    NumField(received, hint: 'ไม่ใส่ก็ได้', fontSize: 20, onChanged: (_) => setState(() {})),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final v in quick)
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: got == v ? ink : line, width: got == v ? 2 : 1),
-                            minimumSize: const Size(64, 44),
+    // While a bill is being saved the sheet stays open (back button and tap
+    // outside do nothing).
+    return PopScope(
+      canPop: widget.panel || !saving,
+      child: SheetFrame(
+        title: 'ตะกร้า',
+        panel: widget.panel,
+        action: widget.panel && widget.onClear != null
+            ? TextButton(
+                onPressed: saving ? null : widget.onClear,
+                child: const Text('ล้าง', style: TextStyle(color: muted)),
+              )
+            : null,
+        footer: FilledButton(
+          onPressed: saving || lines.isEmpty || short || mixedBad
+              ? null
+              : () => widget.onSave((pay: pay, discount: disc, total: total, cashPart: cashPart, got: got)),
+          style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          child: Text(saving ? 'กำลังบันทึก…' : 'บันทึกการขาย ${baht(total)}'),
+        ),
+        body: lines.isEmpty
+            ? EmptyText(widget.panel ? 'แตะสินค้าทางซ้ายเพื่อใส่ตะกร้า' : 'ยังไม่มีสินค้า')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (p, q) in lines) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                p.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              Text(
+                                '${baht(p.price)}/${p.unitText} · รวม ${baht(lineTotal(p.price, q))}',
+                                style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
+                              ),
+                            ],
                           ),
-                          onPressed: () => setState(() => received.text = qty(v)),
-                          child: Text(v == cashPart ? 'พอดี' : qty(v), style: const TextStyle(fontFeatures: tabular)),
                         ),
-                    ],
+                        IconButton(
+                          onPressed: saving
+                              ? null
+                              : () {
+                                  widget.onQty(p, q - _step(p));
+                                  setState(() {});
+                                },
+                          icon: const Glyph('−', size: 26, color: brand),
+                          tooltip: 'ลด',
+                        ),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 36),
+                          child: Text(
+                            qty(q),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, fontFeatures: tabular),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: saving
+                              ? null
+                              : () {
+                                  widget.onQty(p, q + _step(p));
+                                  setState(() {});
+                                },
+                          icon: const Glyph('+', size: 26, color: brand),
+                          tooltip: 'เพิ่ม',
+                        ),
+                      ],
+                    ),
+                    const Divider(),
+                  ],
+                  const SizedBox(height: 10),
+                  Labeled(
+                    'ส่วนลดทั้งบิล (บาท)',
+                    NumField(discount, hint: '0', enabled: !saving, onChanged: (_) => setState(() {})),
                   ),
                   const SizedBox(height: 14),
-                ],
-                Container(
-                  padding: const EdgeInsets.only(top: 10),
-                  decoration: const BoxDecoration(
-                    border: Border(top: BorderSide(color: ink, width: 2)),
+                  ChoiceGrid<String>(
+                    items: [for (final e in paymentLabels.entries) (e.key, e.value)],
+                    columns: 3,
+                    selected: pay,
+                    onTap: (v) => saving ? null : setState(() => pay = v),
                   ),
-                  child: Column(
-                    children: [
-                      sumRow('รวม', baht(subtotal)),
-                      if (disc > 0) sumRow('ส่วนลด', '-${baht(disc)}'),
-                      sumRow(
-                        'ยอดสุทธิ',
-                        baht(total),
-                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ink),
+                  const SizedBox(height: 14),
+                  if (pay == 'mixed') ...[
+                    Labeled(
+                      'ส่วนที่โอน (บาท)',
+                      NumField(transfer, hint: '0', enabled: !saving, onChanged: (_) => setState(() {})),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      mixedBad ? 'ใส่ยอดโอนที่น้อยกว่ายอดสุทธิ' : 'ส่วนที่เป็นเงินสด ${baht(cashPart)}',
+                      style: TextStyle(fontSize: 14, color: mixedBad ? danger : muted),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (cashPart > 0) ...[
+                    Labeled(
+                      'รับเงินสดมา (บาท)',
+                      NumField(
+                        received,
+                        hint: 'ไม่ใส่ก็ได้',
+                        fontSize: 20,
+                        enabled: !saving,
+                        onChanged: (_) => setState(() {}),
                       ),
-                      if (change != null)
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final v in quick)
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: got == v ? ink : line, width: got == v ? 2 : 1),
+                              minimumSize: const Size(64, 44),
+                            ),
+                            onPressed: saving ? null : () => setState(() => received.text = qty(v)),
+                            child: Text(v == cashPart ? 'พอดี' : qty(v), style: const TextStyle(fontFeatures: tabular)),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  Container(
+                    padding: const EdgeInsets.only(top: 10),
+                    decoration: const BoxDecoration(
+                      border: Border(top: BorderSide(color: ink, width: 2)),
+                    ),
+                    child: Column(
+                      children: [
+                        sumRow('รวม', baht(subtotal)),
+                        if (disc > 0) sumRow('ส่วนลด', '-${baht(disc)}'),
                         sumRow(
-                          short ? 'ยังขาด' : 'เงินทอน',
-                          baht(change.abs()),
-                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: short ? danger : brand),
+                          'ยอดสุทธิ',
+                          baht(total),
+                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ink),
                         ),
-                    ],
+                        if (change != null)
+                          sumRow(
+                            short ? 'ยังขาด' : 'เงินทอน',
+                            baht(change.abs()),
+                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: short ? danger : brand),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
   }
 }
