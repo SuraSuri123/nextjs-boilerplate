@@ -8,11 +8,17 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'format.dart';
 import 'models.dart';
 
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const supabaseKey = String.fromEnvironment('SUPABASE_KEY');
+
+/// Page on our website that shows the Cloudflare Turnstile bot check and hands
+/// the token back to the app. Empty = sign in without it.
+const captchaUrl = String.fromEnvironment('CAPTCHA_URL');
+
+/// Staff sign in with a username; behind it is the email `username@staff.local`.
+const staffDomain = 'staff.local';
 const _bucket = 'product-images';
 const _productCache = 'stock_products_v1';
 
@@ -31,6 +37,57 @@ String errorText(Object e) {
   }
   return s.replaceFirst('Exception: ', '');
 }
+
+// ---------------------------------------------------------------------
+// Sign-in (v5): everyone signs in; the database checks every call.
+// ---------------------------------------------------------------------
+
+/// The signed-in person: shop and permissions. Set after sign-in.
+Profile? me;
+
+bool get signedIn => _db.auth.currentSession != null;
+
+/// Loads who is signed in. Null = this account is not a member of a shop.
+Future<Profile?> loadProfile() async {
+  final r = await _db.rpc('my_profile');
+  me = r is Map<String, dynamic> ? Profile.fromJson(r) : null;
+  return me;
+}
+
+Future<Profile> signIn(String login, String pin, {String? captchaToken}) async {
+  final id = login.trim().toLowerCase();
+  final email = id.contains('@') ? id : '$id@$staffDomain';
+  try {
+    await _db.auth.signInWithPassword(email: email, password: pin, captchaToken: captchaToken);
+  } on AuthException catch (e) {
+    if (e.message.toLowerCase().contains('invalid')) throw Exception('ชื่อผู้ใช้หรือ PIN ไม่ถูกต้อง');
+    if (e.message.toLowerCase().contains('banned')) throw Exception('บัญชีนี้ถูกปิดแล้ว');
+    rethrow;
+  }
+  final p = await loadProfile();
+  if (p == null) {
+    await signOut();
+    throw Exception('บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งานร้าน');
+  }
+  return p;
+}
+
+Future<void> signOut() async {
+  me = null;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_productCache);
+  } catch (_) {}
+  try {
+    await _db.auth.signOut();
+  } catch (_) {
+    // offline: the local session is cleared anyway
+  }
+}
+
+/// Fires when the session ends (signed out, or the account was switched off).
+Stream<bool> get sessionEnded =>
+    _db.auth.onAuthStateChange.where((s) => s.event == AuthChangeEvent.signedOut).map((_) => true);
 
 /// Active products, shared by the sell and stock screens.
 /// Starts from the copy saved on the phone so the first screen is instant.
@@ -56,7 +113,7 @@ class ProductStore extends ChangeNotifier {
 
   Future<void> refresh() async {
     try {
-      final data = await _db.from('products').select().eq('is_active', true).order('name');
+      final data = await _db.rpc('list_products', params: {'p_active': true});
       products = _rows(data).map(Product.fromJson).toList();
       error = null;
       final prefs = await SharedPreferences.getInstance();
@@ -76,7 +133,7 @@ class ProductStore extends ChangeNotifier {
 }
 
 Future<List<Product>> listHiddenProducts() async {
-  final data = await _db.from('products').select().eq('is_active', false).order('name');
+  final data = await _db.rpc('list_products', params: {'p_active': false});
   return _rows(data).map(Product.fromJson).toList();
 }
 
@@ -141,12 +198,7 @@ Future<void> voidSale(int saleId) => _db.rpc('void_sale', params: {'p_sale_id': 
 
 /// Sales of one Thai day, newest first.
 Future<List<Sale>> salesOfDay(String day) async {
-  final data = await _db
-      .from('sales')
-      .select('*, sale_items(*)')
-      .gte('sale_date', thaiDayStartIso(day))
-      .lt('sale_date', thaiDayStartIso(addDays(day, 1)))
-      .order('sale_date', ascending: false);
+  final data = await _db.rpc('sales_of_day', params: {'p_day': day});
   return _rows(data).map(Sale.fromJson).toList();
 }
 
@@ -157,23 +209,21 @@ Future<List<SummaryRow>> incomeSummary(String from, String to, String group) asy
 
 /// Stock movements, newest first. Dates are Thai days, inclusive.
 Future<List<StockMove>> listMoves(String from, String to, {List<String>? reasons, int limit = 300}) async {
-  var q = _db
-      .from('stock_movements')
-      .select('*, products(name, unit)')
-      .gte('created_at', thaiDayStartIso(from))
-      .lt('created_at', thaiDayStartIso(addDays(to, 1)));
-  if (reasons != null && reasons.isNotEmpty) q = q.inFilter('reason', reasons);
-  final data = await q.order('movement_id', ascending: false).limit(limit);
+  final data = await _db.rpc(
+    'list_moves',
+    params: {
+      'p_from': from,
+      'p_to': to,
+      'p_product_id': null,
+      'p_reasons': (reasons == null || reasons.isEmpty) ? null : reasons,
+      'p_limit': limit,
+    },
+  );
   return _rows(data).map(StockMove.fromJson).toList();
 }
 
 Future<List<StockMove>> productMoves(int productId, {int limit = 50}) async {
-  final data = await _db
-      .from('stock_movements')
-      .select()
-      .eq('product_id', productId)
-      .order('movement_id', ascending: false)
-      .limit(limit);
+  final data = await _db.rpc('product_moves', params: {'p_product_id': productId, 'p_limit': limit});
   return _rows(data).map(StockMove.fromJson).toList();
 }
 
@@ -201,7 +251,7 @@ String? _imagePath(String? url) {
 
 Future<String> setProductImage(int productId, Uint8List image, String? oldUrl) async {
   final store = _db.storage.from(_bucket);
-  final path = 'p$productId/${DateTime.now().millisecondsSinceEpoch}.jpg';
+  final path = 's${me!.storeId}/p$productId/${DateTime.now().millisecondsSinceEpoch}.jpg';
   await store.uploadBinary(
     path,
     image,

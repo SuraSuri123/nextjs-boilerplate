@@ -66,9 +66,6 @@ String monthEnd(String ym) {
   return _ymd(last);
 }
 
-/// Start of a Thai day as a UTC ISO string, for filtering timestamps.
-String thaiDayStartIso(String ymd) => _parseYmd(ymd).subtract(_thaiOffset).toIso8601String();
-
 const _monthsShort = [
   'ม.ค.',
   'ก.พ.',

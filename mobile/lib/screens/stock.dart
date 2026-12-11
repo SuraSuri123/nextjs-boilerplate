@@ -40,6 +40,13 @@ class _StockSectionState extends State<StockSection> {
   @override
   Widget build(BuildContext context) {
     final toBuy = widget.store.products.where((p) => p.isOut || p.isLow).length;
+    final tabs = <(int, String)>[
+      (0, 'สินค้า'),
+      if (me!.canViewHistory) (1, 'ประวัติ'),
+      if (me!.canViewHistory) (2, toBuy > 0 ? 'ต้องซื้อ $toBuy' : 'ต้องซื้อ'),
+      if (me!.canViewReports) (3, 'รายงาน'),
+    ];
+    if (!tabs.any((t) => t.$1 == sub)) sub = 0;
     return Column(
       children: [
         Container(
@@ -49,7 +56,7 @@ class _StockSectionState extends State<StockSection> {
           child: TextTabs<int>(
             expand: true,
             fontSize: 15,
-            items: [(0, 'สินค้า'), (1, 'ประวัติ'), (2, toBuy > 0 ? 'ต้องซื้อ $toBuy' : 'ต้องซื้อ'), (3, 'รายงาน')],
+            items: tabs,
             selected: sub,
             colorOf: (k) => k == 2 && toBuy > 0 && sub != 2 ? warn : null,
             onTap: (k) => setState(() => sub = k),
@@ -174,37 +181,39 @@ class _ProductsTabState extends State<ProductsTab> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'รับของเข้าหลายรายการ',
-                      icon: const Icon(Icons.move_to_inbox_outlined, size: 26),
-                      onPressed: () => openSheet(
-                        context,
-                        (_) => BatchReceiveSheet(products: products, onDone: _done, onError: _error),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 46),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                      onPressed: () => openSheet(
-                        context,
-                        (_) => SheetFrame(
-                          title: 'เพิ่มสินค้า',
-                          body: ProductForm(
-                            categories: cats,
-                            defaultCategory: category ?? '',
-                            onSaved: () {
-                              Navigator.pop(context);
-                              _done('เพิ่มสินค้าแล้ว');
-                            },
-                            onError: _error,
-                          ),
+                    if (me!.canReceive)
+                      IconButton(
+                        tooltip: 'รับของเข้าหลายรายการ',
+                        icon: const Icon(Icons.move_to_inbox_outlined, size: 26),
+                        onPressed: () => openSheet(
+                          context,
+                          (_) => BatchReceiveSheet(products: products, onDone: _done, onError: _error),
                         ),
                       ),
-                      icon: const Icon(Icons.add),
-                      label: const Text('เพิ่ม'),
-                    ),
+                    if (me!.canEditProducts)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 46),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () => openSheet(
+                          context,
+                          (_) => SheetFrame(
+                            title: 'เพิ่มสินค้า',
+                            body: ProductForm(
+                              categories: cats,
+                              defaultCategory: category ?? '',
+                              onSaved: () {
+                                Navigator.pop(context);
+                                _done('เพิ่มสินค้าแล้ว');
+                              },
+                              onError: _error,
+                            ),
+                          ),
+                        ),
+                        icon: const Icon(Icons.add),
+                        label: const Text('เพิ่ม'),
+                      ),
                   ],
                 ),
               ),
@@ -213,7 +222,7 @@ class _ProductsTabState extends State<ProductsTab> {
                   (_Filter.all, 'ทั้งหมด ${products.length}'),
                   (_Filter.low, 'ใกล้หมด $low'),
                   (_Filter.out, 'หมด $out'),
-                  (_Filter.hidden, hidden == null ? 'เลิกขาย' : 'เลิกขาย ${hidden!.length}'),
+                  if (me!.canEditProducts) (_Filter.hidden, hidden == null ? 'เลิกขาย' : 'เลิกขาย ${hidden!.length}'),
                 ],
                 selected: filter,
                 colorOf: (k) => k == _Filter.out && out > 0 ? danger : (k == _Filter.low && low > 0 ? warn : null),
@@ -245,20 +254,22 @@ class _ProductsTabState extends State<ProductsTab> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            text: 'มูลค่าสต็อก (ทุน) ',
-                            children: [
-                              TextSpan(
-                                text: baht(value),
-                                style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
+                        child: !me!.canSeeCost
+                            ? const SizedBox()
+                            : Text.rich(
+                                TextSpan(
+                                  text: 'มูลค่าสต็อก (ทุน) ',
+                                  children: [
+                                    TextSpan(
+                                      text: baht(value),
+                                      style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
+                                    ),
+                                  ],
+                                ),
+                                style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
                               ),
-                            ],
-                          ),
-                          style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
-                        ),
                       ),
-                      if (category != null)
+                      if (category != null && me!.canEditProducts)
                         IconButton(
                           tooltip: 'แก้ชื่อหมวด',
                           icon: const Icon(Icons.edit_outlined, size: 18, color: muted),
@@ -274,7 +285,9 @@ class _ProductsTabState extends State<ProductsTab> {
                         initialValue: sort,
                         onSelected: (s) => setState(() => sort = s),
                         itemBuilder: (_) => [
-                          for (final e in _sortLabels.entries) PopupMenuItem(value: e.key, child: Text(e.value)),
+                          for (final e in _sortLabels.entries)
+                            if (e.key != _Sort.value || me!.canSeeCost)
+                              PopupMenuItem(value: e.key, child: Text(e.value)),
                         ],
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -466,7 +479,15 @@ class ProductSheet extends StatefulWidget {
 }
 
 class _ProductSheetState extends State<ProductSheet> {
-  late _Tab tab = widget.product.isActive ? _Tab.receive : _Tab.history;
+  /// What this person may do with the product.
+  List<_Tab> get allowed => [
+    if (p.isActive && me!.canReceive) _Tab.receive,
+    if (p.isActive && me!.canAdjust) _Tab.remove,
+    if (p.isActive && me!.canAdjust) _Tab.count,
+    if (me!.canViewHistory) _Tab.history,
+    if (p.isActive && me!.canEditProducts) _Tab.edit,
+  ];
+  late _Tab? tab = allowed.firstOrNull;
   final amount = TextEditingController();
   final cost = TextEditingController();
   final note = TextEditingController();
@@ -503,7 +524,7 @@ class _ProductSheetState extends State<ProductSheet> {
   @override
   Widget build(BuildContext context) {
     final unit = p.unitText;
-    final tabs = p.isActive ? _Tab.values : [_Tab.history];
+    final tabs = allowed;
     final v = parseNum(amount.text);
 
     final body = <Widget>[
@@ -521,7 +542,9 @@ class _ProductSheetState extends State<ProductSheet> {
                   ),
                   TextSpan(text: ' $unit   '),
                   TextSpan(
-                    text: 'ทุน ${baht(p.costPrice)} · ขาย ${baht(p.price)} · เตือนที่ ${qty(p.lowAt)}',
+                    text: me!.canSeeCost
+                        ? 'ทุน ${baht(p.costPrice)} · ขาย ${baht(p.price)} · เตือนที่ ${qty(p.lowAt)}'
+                        : 'ขาย ${baht(p.price)} · เตือนที่ ${qty(p.lowAt)}',
                     style: const TextStyle(fontSize: 13),
                   ),
                 ],
@@ -532,7 +555,7 @@ class _ProductSheetState extends State<ProductSheet> {
         ],
       ),
       const SizedBox(height: 12),
-      if (!p.isActive) ...[
+      if (!p.isActive && me!.canEditProducts) ...[
         FilledButton(
           onPressed: busy ? null : () => run(() => restoreProduct(p.id), 'นำกลับมาขายแล้ว'),
           child: const Text('นำกลับมาขาย'),
@@ -548,7 +571,7 @@ class _ProductSheetState extends State<ProductSheet> {
             expand: true,
             fontSize: 15,
             items: [for (final t in tabs) (t, _tabLabels[t]!)],
-            selected: tab,
+            selected: tab!,
             onTap: (t) => setState(() {
               tab = t;
               amount.clear();
@@ -561,6 +584,8 @@ class _ProductSheetState extends State<ProductSheet> {
     ];
 
     switch (tab) {
+      case null:
+        break;
       case _Tab.receive:
         body.addAll([
           Labeled(

@@ -31,7 +31,6 @@ void main() {
     expect(monthEnd('2028-02'), '2028-02-29');
     expect(monthLabel('2026-12'), 'ธันวาคม 2569');
     expect(dayLabel('2026-12-10'), 'พฤ. 10 ธ.ค.');
-    expect(thaiDayStartIso('2026-12-10'), '2026-12-09T17:00:00.000Z');
     expect(timeLabel('2026-12-10T23:05:00+00:00'), '06:05');
     expect(dateTimeLabel('2026-12-10T23:05:00Z'), '11 ธ.ค. 06:05');
   });

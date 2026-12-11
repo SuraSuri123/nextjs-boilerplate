@@ -1,4 +1,5 @@
 {
   "SUPABASE_URL": "https://wottlcasgqhrcupiamxa.supabase.co",
-  "SUPABASE_KEY": "sb_publishable_KHQvQlOQYjVJEA-CdDuMPA_JoOmPE4_"
+  "SUPABASE_KEY": "sb_publishable_KHQvQlOQYjVJEA-CdDuMPA_JoOmPE4_",
+  "CAPTCHA_URL": ""
 }

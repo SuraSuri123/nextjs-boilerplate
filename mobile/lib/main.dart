@@ -2,7 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'dart:async';
+
 import 'api.dart';
+import 'screens/login.dart';
 import 'screens/sell.dart';
 import 'screens/stock.dart';
 import 'screens/summary.dart';
@@ -36,11 +39,60 @@ class StockApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: configured
-          ? const Shell()
+          ? const Gate()
           : const Scaffold(
               body: Center(child: Text('แอปนี้ยังไม่ได้ตั้งค่าฐานข้อมูล', style: TextStyle(fontSize: 16))),
             ),
     );
+  }
+}
+
+/// Signed in → the shop; otherwise the sign-in screen. Switching an account
+/// off in the back office ends its session here at the next request.
+class Gate extends StatefulWidget {
+  const Gate({super.key});
+  @override
+  State<Gate> createState() => _GateState();
+}
+
+class _GateState extends State<Gate> {
+  bool ready = false;
+  StreamSubscription<bool>? sub;
+
+  @override
+  void initState() {
+    super.initState();
+    sub = sessionEnded.listen((_) {
+      me = null;
+      if (mounted) setState(() {});
+    });
+    _start();
+  }
+
+  Future<void> _start() async {
+    if (signedIn) {
+      try {
+        if (await loadProfile() == null) await signOut();
+      } catch (_) {
+        // offline: keep the session; screens show their own errors
+      }
+    }
+    if (mounted) setState(() => ready = true);
+  }
+
+  @override
+  void dispose() {
+    sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!ready) return const Scaffold(body: SizedBox());
+    if (!signedIn || me == null) {
+      return LoginScreen(onSignedIn: () => setState(() {}));
+    }
+    return Shell(key: ValueKey(me!.userId));
   }
 }
 
@@ -86,7 +138,7 @@ class _ShellState extends State<Shell> {
           children: [
             SellScreen(store: store),
             visited.contains(1) ? StockSection(store: store) : const SizedBox(),
-            visited.contains(2) ? const SummaryScreen() : const SizedBox(),
+            visited.contains(2) && me!.canViewReports ? const SummaryScreen() : const SizedBox(),
           ],
         ),
       ),
@@ -103,10 +155,49 @@ class _ShellState extends State<Shell> {
               children: [
                 _navItem(0, Icons.shopping_cart_outlined, 'ขาย'),
                 _navItem(1, Icons.inventory_2_outlined, 'สต็อก'),
-                _navItem(2, Icons.bar_chart, 'สรุปรายได้'),
+                if (me!.canViewReports) _navItem(2, Icons.bar_chart, 'สรุปรายได้'),
+                _accountItem(),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Who is signed in, and the way out.
+  Widget _accountItem() {
+    return Expanded(
+      child: InkWell(
+        onTap: () => openSheet(
+          context,
+          (c) => SheetFrame(
+            title: me!.displayName,
+            body: Text(
+              '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
+              style: const TextStyle(color: muted),
+            ),
+            footer: OutlinedButton(
+              onPressed: () async {
+                Navigator.pop(c);
+                await signOut();
+              },
+              child: const Text('ออกจากระบบ'),
+            ),
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.person_outline, color: muted, size: 26),
+            const SizedBox(height: 2),
+            Text(
+              me!.displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: muted, fontWeight: FontWeight.w500),
+            ),
+          ],
         ),
       ),
     );
