@@ -2,6 +2,7 @@
 // turning the screen. One customer must give exactly one bill, counted
 // once in stock and in the shift. The network here answers nothing for 3
 // seconds and then fails, so every bill ends up in the queue on the phone.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -59,8 +60,8 @@ void _screen(WidgetTester t, double w, double h) {
   addTearDown(t.view.reset);
 }
 
-Future<_Store> _start(WidgetTester t, double w, double h) async {
-  SharedPreferences.setMockInitialValues({});
+Future<_Store> _start(WidgetTester t, double w, double h, {Map<String, Object> saved = const {}}) async {
+  SharedPreferences.setMockInitialValues(saved);
   await Outbox.instance.open('u1');
   addTearDown(Outbox.instance.close);
   _screen(t, w, h);
@@ -188,7 +189,7 @@ void main() {
     expect(_sales, hasLength(1));
   });
 
-  testWidgets('bills get a new id each customer, the same id while one saves', (t) async {
+  testWidgets('each customer gets a new bill id and receipt number', (t) async {
     await _start(t, 1024, 768);
     for (final total in ['฿10.00', '฿10.00']) {
       await t.tap(find.text('น้ำ'));
@@ -199,5 +200,39 @@ void main() {
     expect(_sales, hasLength(2));
     expect(_sales[0].payload['client_id'], isNot(_sales[1].payload['client_id']));
     expect(_sales[0].payload['receipt_no'], isNot(_sales[1].payload['receipt_no']));
+  });
+
+  testWidgets('a cart saved with its bill id keeps that id after the app restarts', (t) async {
+    await _start(
+      t,
+      1024,
+      768,
+      saved: {
+        'stock_cart_v1': jsonEncode({
+          'bill_id': '11111111-2222-4333-8444-555555555555',
+          'receipt_no': 'AB12-000009',
+          'lines': [
+            {'product_id': 1, 'quantity': 1},
+          ],
+        }),
+      },
+    );
+    await t.tap(find.text('บันทึกการขาย ฿10.00'));
+    await _finish(t);
+    expect(_sales.single.payload['client_id'], '11111111-2222-4333-8444-555555555555');
+    expect(_sales.single.payload['receipt_no'], 'AB12-000009');
+  });
+
+  testWidgets('long press on a product does nothing while a bill saves', (t) async {
+    await _start(t, 1024, 768);
+    await t.tap(find.text('น้ำ'));
+    await t.pump();
+    await t.tap(find.text('บันทึกการขาย ฿10.00'));
+    await _wait(t, 500);
+    await t.longPress(find.text('โค้ก'));
+    await t.pump();
+    expect(find.text('กำลังบันทึกบิล รอสักครู่'), findsOneWidget);
+    await _finish(t);
+    expect(_sales, hasLength(1));
   });
 }

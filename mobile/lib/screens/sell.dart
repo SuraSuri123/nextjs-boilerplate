@@ -83,8 +83,16 @@ class _SellScreenState extends State<SellScreen> {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cartKey);
       if (raw == null) return;
-      final list = jsonDecode(raw) as List;
+      // Saved with the bill's id and receipt number (an older version saved
+      // the lines alone), so a bill saved just before the app closed is not
+      // sent again under a new id.
+      final saved = jsonDecode(raw);
+      final list = (saved is Map ? saved['lines'] : saved) as List;
       setState(() {
+        if (saved is Map && saved['bill_id'] is String) {
+          billId = saved['bill_id'] as String;
+          receiptNo = saved['receipt_no'] as String?;
+        }
         for (final l in list) {
           cart[i(l['product_id'])] = n(l['quantity']);
         }
@@ -98,9 +106,13 @@ class _SellScreenState extends State<SellScreen> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _cartKey,
-      jsonEncode([
-        for (final e in cart.entries) {'product_id': e.key, 'quantity': e.value},
-      ]),
+      jsonEncode({
+        'bill_id': billId,
+        'receipt_no': receiptNo,
+        'lines': [
+          for (final e in cart.entries) {'product_id': e.key, 'quantity': e.value},
+        ],
+      }),
     );
   }
 
@@ -162,15 +174,21 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   Future<void> _amount(Product p) async {
+    if (_busy()) return;
     final v = await openSheet<double>(context, (_) => _AmountSheet(product: p, current: cart[p.id] ?? 0));
     if (v != null) setQty(p, v);
   }
 
+  /// The cart sheet while it is open (phones), so a saved bill closes it and
+  /// nothing else.
+  Route<dynamic>? _cartRoute;
+
   Future<void> _openCart() async {
-    await openSheet<void>(
-      context,
-      (_) => _CartSheet(lines: () => lines, onQty: setQty, saving: saving, onSave: _saveBill),
-    );
+    await openSheet<void>(context, (c) {
+      _cartRoute = ModalRoute.of(c);
+      return _CartSheet(lines: () => lines, onQty: setQty, saving: saving, onSave: _saveBill);
+    });
+    _cartRoute = null;
     if (mounted) setState(() {});
   }
 
@@ -192,9 +210,13 @@ class _SellScreenState extends State<SellScreen> {
     if (ls.isEmpty) return;
     final sold = <int, double>{for (final (p, q) in ls) p.id: q};
     saving.value = true;
+    Outbox.instance.salesInFlight++;
     setState(() {});
     try {
-      receiptNo ??= await nextReceiptNo();
+      if (receiptNo == null) {
+        receiptNo = await nextReceiptNo();
+        await _saveCart(); // keeps the bill id and number if the app closes now
+      }
       final payload = <String, dynamic>{
         'items': [
           for (final (p, q) in ls)
@@ -231,8 +253,11 @@ class _SellScreenState extends State<SellScreen> {
     } catch (e) {
       if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
     } finally {
-      saving.value = false;
-      if (mounted) setState(() {});
+      Outbox.instance.salesInFlight--;
+      if (mounted) {
+        saving.value = false;
+        setState(() {});
+      }
     }
   }
 
@@ -258,7 +283,9 @@ class _SellScreenState extends State<SellScreen> {
     await ShiftStore.instance.addSale(sale.cash, sale.transfer);
     if (!mounted) return;
     // Close the cart sheet (phones) if it is open, then show the receipt.
-    final nav = Navigator.of(context)..popUntil((r) => r is! PopupRoute);
+    final nav = Navigator.of(context);
+    final sheet = _cartRoute;
+    if (sheet != null && sheet.isActive) nav.removeRoute(sheet);
     nav.push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
   }
 
@@ -498,7 +525,7 @@ extension on _SellScreenState {
           child: Row(
             children: [
               TextButton(
-                onPressed: () => openSheet<void>(context, (_) => const ShiftSheet()),
+                onPressed: saving.value ? null : () => openSheet<void>(context, (_) => const ShiftSheet()),
                 child: Text(
                   shift.isOpen ? 'กะเปิดตั้งแต่ ${timeLabel(shift.current!['opened_at'] as String)}' : 'เปิดกะ',
                   style: link,
@@ -506,7 +533,7 @@ extension on _SellScreenState {
               ),
               const Spacer(),
               TextButton(
-                onPressed: () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
+                onPressed: saving.value ? null : () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
                 child: const Text('บิลวันนี้', style: link),
               ),
             ],

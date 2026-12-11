@@ -223,7 +223,7 @@ class _ShellState extends State<Shell> {
             '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
             style: const TextStyle(color: muted),
           ),
-          footer: Outbox.instance.pending.isNotEmpty
+          footer: Outbox.instance.pending.isNotEmpty || Outbox.instance.salesInFlight > 0
               ? const Text(
                   'ยังมีรายการรอส่งเข้าระบบ ต่อเน็ตให้ส่งครบก่อนจึงออกจากระบบได้',
                   style: TextStyle(color: danger),
