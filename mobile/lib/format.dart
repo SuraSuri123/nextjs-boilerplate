@@ -32,7 +32,13 @@ String qty(num n) {
 }
 
 /// Line total rounded like the database: round(price * qty, 2).
-double lineTotal(num price, num quantity) => (price * 100 * quantity).round() / 100;
+/// price × quantity rounded to satang the way the database does it: in whole
+/// numbers (satang × grams), half away from zero, so 163.70 × 2.25 = 368.33.
+double lineTotal(num price, num quantity) {
+  final milli = (price * 100).round() * (quantity * 1000).round(); // satang × 1000
+  final cents = milli >= 0 ? (milli + 500) ~/ 1000 : -((-milli + 500) ~/ 1000);
+  return cents / 100;
+}
 
 double round2(num n) => (n * 100).round() / 100;
 

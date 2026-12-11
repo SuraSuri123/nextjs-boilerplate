@@ -64,6 +64,23 @@ void main() {
     expect(s.vatAmount, 0);
   });
 
+  test('the bill says what the phone printed', () {
+    _profile(taxInvoice: true);
+    expect(printedTax('V1-000001'), {'vat_rate': 7.0, 'doc_kind': 'abb_tax_invoice', 'pos_no': 'E0123456789'});
+    expect(printedTax('ZZ-000001'), {'vat_rate': 7.0, 'doc_kind': 'receipt', 'pos_no': null});
+    _profile(vat: false);
+    expect(printedTax('V1-000001'), {'vat_rate': null, 'doc_kind': 'receipt', 'pos_no': null});
+  });
+
+  test('a queued bill shows what was printed even after settings change', () {
+    _profile(taxInvoice: true);
+    final bill = {..._bill(), ...printedTax('V1-000002')};
+    _profile(vat: false); // settings reloaded later
+    final s = localSale(bill);
+    expect(s.docKind, 'abb_tax_invoice');
+    expect(s.vatAmount, 6.30);
+  });
+
   test('tax invoice mode only on a device with a machine number', () {
     _profile(taxInvoice: true);
     expect(localSale(_bill()).docKind, 'abb_tax_invoice');

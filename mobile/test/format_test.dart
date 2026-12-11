@@ -20,6 +20,8 @@ void main() {
   test('line totals round like the database', () {
     expect(lineTotal(38, 1.25), 47.5);
     expect(lineTotal(19.99, 3), 59.97);
+    expect(lineTotal(163.70, 2.25), 368.33); // 368.325 rounds up, like PostgreSQL
+    expect(lineTotal(0.1, 0.005), 0.0);
     expect(lineTotal(33.33, 0.333), 11.1);
   });
 

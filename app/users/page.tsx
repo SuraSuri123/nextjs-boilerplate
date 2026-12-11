@@ -364,7 +364,7 @@ function TaxSheet({
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const rate = Number(f.vat_rate);
-    if (!Number.isFinite(rate) || rate < 0 || rate > 30) return onError('อัตรา VAT ไม่ถูกต้อง');
+    if (!f.vat_rate.trim() || !Number.isFinite(rate) || rate <= 0 || rate > 30) return onError('อัตรา VAT ไม่ถูกต้อง');
     setBusy(true);
     try {
       await saveStoreSettings({

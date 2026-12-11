@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react';
 import { vatReport } from '@/lib/api';
 import { baht, dayLabel, errorText, fullDateLabel, monthLabel } from '@/lib/format';
+
+/** YYYY-MM-DD in Thai time (an invoice made at 01:00 belongs to that Thai day). */
+const thaiDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date(iso));
 import type { VatReport as Report } from '@/types/database';
 
 /** Output tax of one month, for the monthly VAT return (ภ.พ.30). */
@@ -34,7 +37,7 @@ export default function VatReport({ month }: { month: string }) {
       ['ใบกำกับภาษีเต็มรูป', 'วันที่', 'ผู้ซื้อ', 'เลขผู้เสียภาษีผู้ซื้อ', 'มูลค่า', 'ภาษี', 'สถานะ'],
       ...r.invoices.map((i) => [
         i.invoice_no,
-        i.issued_at.slice(0, 10),
+        thaiDay(i.issued_at),
         i.buyer_name,
         i.buyer_tax_id ?? '',
         i.base,

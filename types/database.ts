@@ -74,7 +74,13 @@ export interface TaxInvoice {
   buyer_address: string;
   buyer_tax_id: string | null;
   buyer_branch: string | null;
+  /** The seller as printed when the invoice was made. */
+  seller_name?: string | null;
+  seller_address?: string | null;
+  seller_tax_id?: string | null;
+  seller_branch?: string | null;
   replaces_no: string | null;
+  replaces_reason?: string | null;
 }
 
 /** A phone or tablet that sells (v8). */

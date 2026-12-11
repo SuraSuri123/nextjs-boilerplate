@@ -257,6 +257,17 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
   }
 }
 
+/// What this phone prints for receipt [receiptNo], from the shop settings it
+/// loaded: VAT rate (null = no VAT), receipt or abbreviated tax invoice, and
+/// its machine number. Sent with the bill so the database records the same.
+Map<String, dynamic> printedTax(String? receiptNo) {
+  final h = me?.receipt;
+  final rate = h != null && h.vatRegistered ? h.vatRate : null;
+  final machine = h?.machineFor(receiptNo);
+  final abb = rate != null && h!.taxInvoice && h.taxId != null && machine != null;
+  return {'vat_rate': rate, 'doc_kind': abb ? 'abb_tax_invoice' : 'receipt', 'pos_no': abb ? machine : null};
+}
+
 /// A receipt for a bill kept on the phone, built from what will be sent.
 Sale localSale(Map<String, dynamic> p) {
   final items = (p['items'] as List).cast<Map>();
@@ -268,8 +279,10 @@ Sale localSale(Map<String, dynamic> p) {
     'mixed' => n(p['transfer']).clamp(0, total).toDouble(),
     _ => 0.0,
   };
-  final h = me?.receipt;
-  final vat = h != null && h.vatRegistered
+  // What the phone printed (sent with the bill); older queued bills lack it.
+  final tax = p.containsKey('doc_kind') ? p : printedTax(p['receipt_no'] as String?);
+  final rate = nOrNull(tax['vat_rate']);
+  final vat = rate != null
       ? vatSplit(
           subtotal: subtotal,
           exemptSubtotal: items
@@ -277,11 +290,9 @@ Sale localSale(Map<String, dynamic> p) {
               .fold(0.0, (s, e) => s + lineTotal(n(e['unit_price']), n(e['quantity']))),
           discount: discount,
           total: total,
-          rate: h.vatRate,
+          rate: rate,
         )
       : null;
-  final machine = h?.machineFor(p['receipt_no'] as String?);
-  final taxInvoice = vat != null && h!.taxInvoice && h.taxId != null && machine != null;
   return Sale.fromJson({
     'sale_id': 0,
     'sale_date': p['sold_at'],
@@ -295,14 +306,9 @@ Sale localSale(Map<String, dynamic> p) {
     'cash_received': p['cash_received'],
     'created_by_name': me?.displayName,
     '_queued': true,
-    if (vat != null) ...{
-      'vat_rate': h!.vatRate,
-      'vat_base': vat.base,
-      'vat_amount': vat.vat,
-      'exempt_amount': vat.exempt,
-    },
-    'doc_kind': taxInvoice ? 'abb_tax_invoice' : 'receipt',
-    'pos_no': machine,
+    if (vat != null) ...{'vat_rate': rate, 'vat_base': vat.base, 'vat_amount': vat.vat, 'exempt_amount': vat.exempt},
+    'doc_kind': tax['doc_kind'],
+    'pos_no': tax['pos_no'],
     'sale_items': [
       for (final e in items)
         {

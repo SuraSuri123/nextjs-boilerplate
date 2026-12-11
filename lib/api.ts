@@ -129,8 +129,8 @@ export function issueTaxInvoice(
   return unwrap<TaxInvoice>(db().rpc('issue_tax_invoice', { p_sale_id: saleId, p: buyer }));
 }
 
-export function cancelTaxInvoice(invoiceId: number): Promise<void> {
-  return unwrap(db().rpc('cancel_tax_invoice', { p_invoice_id: invoiceId }));
+export function cancelTaxInvoice(invoiceId: number, reason: string | null): Promise<void> {
+  return unwrap(db().rpc('cancel_tax_invoice', { p_invoice_id: invoiceId, p_reason: reason }));
 }
 
 /** Output tax of the month that holds `day` (YYYY-MM-DD), v8. */

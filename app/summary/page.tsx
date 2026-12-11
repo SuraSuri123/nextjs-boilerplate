@@ -53,9 +53,8 @@ export default function SummaryPage() {
   const [month, setMonth] = useState(() => todayTH().slice(0, 7));
   const [range, setRange] = useState<'day' | 'month'>('month');
   const byDay = mode === 'day' || (mode === 'product' && range === 'day');
-  // The VAT tab only for shops that are VAT registered (or were: old months stay readable).
-  const vatShop = useProfile().receipt?.vat_registered === true;
-  const modes = MODES.filter((m) => m.key !== 'vat' || vatShop);
+  // Always there: a shop that switched VAT off can still read its old months.
+  const modes = MODES;
 
   return (
     <>
@@ -174,8 +173,10 @@ function DayView({ day }: { day: string }) {
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [issuing, setIssuing] = useState<Sale | null>(null);
-  const [printing, setPrinting] = useState<{ sale: Sale; invoice: TaxInvoice } | null>(null);
-  const vatShop = useProfile().receipt?.vat_registered === true;
+  const [printing, setPrinting] = useState<{ sale: Sale; invoice: TaxInvoice; original: boolean } | null>(null);
+  const me = useProfile();
+  const vatShop = me.receipt?.vat_registered === true;
+  const owner = me.role === 'owner'; // only the owner issues and cancels tax invoices
   const toast = useToast();
   const showToast = toast.show;
 
@@ -212,10 +213,13 @@ function DayView({ day }: { day: string }) {
 
   const cancelInvoice = async (s: Sale) => {
     const inv = s.tax_invoice!;
-    if (!confirm(`ยกเลิกใบกำกับภาษีเลขที่ ${inv.invoice_no}? ใบเดิมจะเก็บไว้เป็นยกเลิก แล้วออกใบใหม่ได้`)) return;
+    const reason = prompt(
+      `ยกเลิกใบกำกับภาษีเลขที่ ${inv.invoice_no}\nใบเดิมเก็บไว้เป็นยกเลิก แล้วออกใบใหม่ได้\n\nเหตุผล (พิมพ์บนใบใหม่) เช่น ชื่อผู้ซื้อผิด`
+    );
+    if (reason === null) return;
     setBusyId(s.sale_id);
     try {
-      await cancelTaxInvoice(inv.invoice_id);
+      await cancelTaxInvoice(inv.invoice_id, reason.trim() || null);
       showToast('ยกเลิกใบกำกับภาษีแล้ว');
       await load();
     } catch (e) {
@@ -288,34 +292,36 @@ function DayView({ day }: { day: string }) {
                   </p>
                 )}
                 {!voided && (
-                  <div className="-ml-1 mt-1 flex flex-wrap gap-x-4">
+                  <div className="-ml-1 mt-1 flex flex-wrap gap-x-5">
                     {s.tax_invoice ? (
                       <>
                         <button
-                          onClick={() => setPrinting({ sale: s, invoice: s.tax_invoice! })}
-                          className="py-1 text-sm font-semibold text-brand"
+                          onClick={() => setPrinting({ sale: s, invoice: s.tax_invoice!, original: false })}
+                          className="py-2 text-sm font-semibold text-brand"
                         >
                           พิมพ์ใบกำกับภาษี
                         </button>
-                        <button
-                          onClick={() => cancelInvoice(s)}
-                          disabled={busyId === s.sale_id}
-                          className="py-1 text-sm text-red-600 disabled:opacity-50"
-                        >
-                          ยกเลิกใบกำกับภาษี
-                        </button>
+                        {owner && (
+                          <button
+                            onClick={() => cancelInvoice(s)}
+                            disabled={busyId === s.sale_id}
+                            className="py-2 text-sm text-red-600 disabled:opacity-50"
+                          >
+                            ยกเลิกใบกำกับภาษี
+                          </button>
+                        )}
                       </>
                     ) : (
                       <>
-                        {vatShop && s.vat_rate != null && (
-                          <button onClick={() => setIssuing(s)} className="py-1 text-sm font-semibold text-brand">
+                        {owner && vatShop && s.vat_rate != null && (
+                          <button onClick={() => setIssuing(s)} className="py-2 text-sm font-semibold text-brand">
                             ออกใบกำกับภาษีเต็มรูป
                           </button>
                         )}
                         <button
                           onClick={() => cancel(s)}
                           disabled={busyId === s.sale_id}
-                          className="py-1 text-sm text-red-600 disabled:opacity-50"
+                          className="py-2 text-sm text-red-600 disabled:opacity-50"
                         >
                           ยกเลิกบิล
                         </button>
@@ -333,7 +339,7 @@ function DayView({ day }: { day: string }) {
           sale={issuing}
           onClose={() => setIssuing(null)}
           onIssued={(invoice) => {
-            setPrinting({ sale: issuing, invoice });
+            setPrinting({ sale: issuing, invoice, original: true });
             setIssuing(null);
             load();
           }}
@@ -341,7 +347,12 @@ function DayView({ day }: { day: string }) {
         />
       )}
       {printing && (
-        <TaxInvoicePrint sale={printing.sale} invoice={printing.invoice} onClose={() => setPrinting(null)} />
+        <TaxInvoicePrint
+          sale={printing.sale}
+          invoice={printing.invoice}
+          original={printing.original}
+          onClose={() => setPrinting(null)}
+        />
       )}
       {toast.node}
     </>

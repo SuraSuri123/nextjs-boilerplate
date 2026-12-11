@@ -237,6 +237,7 @@ class _SellScreenState extends State<SellScreen> {
         'receipt_no': receiptNo,
         'shift_id': ?ShiftStore.instance.id,
         'sold_at': DateTime.now().toUtc().toIso8601String(),
+        ...printedTax(receiptNo),
       };
       final ob = Outbox.instance;
       Sale sale;

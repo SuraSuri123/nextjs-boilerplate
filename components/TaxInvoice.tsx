@@ -96,8 +96,27 @@ export function IssueTaxInvoiceSheet({
 }
 
 /** A full tax invoice laid out for A4/A5 paper. Only this part is printed. */
-export function TaxInvoicePrint({ sale, invoice, onClose }: { sale: Sale; invoice: TaxInvoice; onClose: () => void }) {
+export function TaxInvoicePrint({
+  sale,
+  invoice,
+  original,
+  onClose,
+}: {
+  sale: Sale;
+  invoice: TaxInvoice;
+  /** First print right after issuing; reprints are copies (สำเนา). */
+  original: boolean;
+  onClose: () => void;
+}) {
   const shop = useProfile().receipt;
+  const [copy, setCopy] = useState(!original);
+  // The seller as printed when the invoice was made (older rows: today's settings).
+  const seller = {
+    name: invoice.seller_name ?? shop?.name,
+    address: invoice.seller_address ?? shop?.address,
+    taxId: invoice.seller_tax_id ?? shop?.tax_id,
+    branch: invoice.seller_branch ?? shop?.branch_no,
+  };
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -116,23 +135,34 @@ export function TaxInvoicePrint({ sale, invoice, onClose }: { sale: Sale; invoic
         <button onClick={onClose} className="py-2 text-slate-500">
           ปิด
         </button>
-        <button onClick={() => window.print()} className="btn-primary py-2">
-          พิมพ์
-        </button>
+        <div className="flex items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-brand"
+              checked={copy}
+              onChange={(e) => setCopy(e.target.checked)}
+            />
+            สำเนา
+          </label>
+          <button onClick={() => window.print()} className="btn-primary py-2">
+            พิมพ์
+          </button>
+        </div>
       </div>
       <article className="print-area mx-auto max-w-[190mm] px-6 py-8 text-sm leading-relaxed">
         <header className="flex items-start justify-between gap-6">
           <div>
-            <p className="text-lg font-bold">{shop?.name}</p>
-            {shop?.address && <p>{shop.address}</p>}
+            <p className="text-lg font-bold">{seller.name}</p>
+            {seller.address && <p className="whitespace-pre-line">{seller.address}</p>}
             {shop?.phone && <p>โทร {shop.phone}</p>}
             <p>
-              เลขประจำตัวผู้เสียภาษี {shop?.tax_id} · {branchLabel(shop?.branch_no)}
+              เลขประจำตัวผู้เสียภาษี {seller.taxId} · {branchLabel(seller.branch)}
             </p>
           </div>
           <div className="shrink-0 text-right">
             <p className="text-xl font-bold">ใบกำกับภาษี</p>
-            <p className="text-xs">ต้นฉบับ</p>
+            <p className="text-xs">{copy ? 'สำเนา' : 'ต้นฉบับ'}</p>
             <p className="mt-2">เลขที่ {invoice.invoice_no}</p>
             <p>วันที่ {fullDateLabel(invoice.issued_at)}</p>
           </div>
@@ -150,9 +180,17 @@ export function TaxInvoicePrint({ sale, invoice, onClose }: { sale: Sale; invoic
             </p>
           )}
           <p className="mt-1 text-slate-600">
-            อ้างอิงใบเสร็จเลขที่ {sale.receipt_no ?? `#${sale.sale_id}`} วันที่ขาย {fullDateLabel(sale.sale_date)}
+            {sale.doc_kind === 'abb_tax_invoice'
+              ? `ออกแทนใบกำกับภาษีอย่างย่อเลขที่ ${sale.receipt_no}${sale.pos_no ? ` (POS# ${sale.pos_no})` : ''} ซึ่งยกเลิกแล้ว`
+              : `อ้างอิงใบเสร็จเลขที่ ${sale.receipt_no ?? `#${sale.sale_id}`}`}{' '}
+            วันที่ขาย {fullDateLabel(sale.sale_date)}
           </p>
-          {invoice.replaces_no && <p className="text-slate-600">ออกแทนฉบับเดิมเลขที่ {invoice.replaces_no} (ยกเลิกแล้ว)</p>}
+          {invoice.replaces_no && (
+            <p className="text-slate-600">
+              ออกแทนใบกำกับภาษีฉบับเดิมเลขที่ {invoice.replaces_no} ซึ่งยกเลิกแล้ว
+              {invoice.replaces_reason ? ` เนื่องจาก${invoice.replaces_reason}` : ''}
+            </p>
+          )}
         </section>
 
         <table className="mt-4 w-full border-collapse">
@@ -160,8 +198,8 @@ export function TaxInvoicePrint({ sale, invoice, onClose }: { sale: Sale; invoic
             <tr className="border-b border-ink text-left">
               <th className="py-1.5 font-semibold">รายการ</th>
               <th className="py-1.5 text-right font-semibold">จำนวน</th>
-              <th className="py-1.5 text-right font-semibold">ราคาต่อหน่วย</th>
-              <th className="py-1.5 text-right font-semibold">จำนวนเงิน</th>
+              <th className="py-1.5 text-right font-semibold">ราคาต่อหน่วย (รวม VAT)</th>
+              <th className="py-1.5 text-right font-semibold">จำนวนเงิน (รวม VAT)</th>
             </tr>
           </thead>
           <tbody>
