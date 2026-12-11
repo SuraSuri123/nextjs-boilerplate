@@ -12,6 +12,7 @@
 
 ## โค้ด
 
+- `lib/net.dart` เรียก Supabase ตรงด้วย HTTPS (ไม่ใช้แพ็กเกจ supabase_flutter เพื่อให้แอพเล็ก)
 - `lib/api.dart` ไฟล์เดียวที่คุยกับฐานข้อมูล (เหมือน `lib/api.ts` ของเว็บ) ทุกการเขียนผ่านฟังก์ชัน SQL ใน `supabase/schema.sql`
 - `lib/models.dart`, `lib/format.dart` รูปแบบข้อมูลและการแสดงตัวเลข/วันที่ภาษาไทย
 - `lib/ui.dart` หน้าตาแบบสมุดบัญชีร้าน: ขาวสะอาด เส้นบางคั่นแถว มุมเหลี่ยม เขียว #1f6b40
@@ -25,7 +26,7 @@ GitHub Actions (`.github/workflows/android.yml`) build APK ทุกครั้
 ในเครื่องตัวเอง (ต้องมี Flutter และ Android SDK):
 
 ```
-flutter build apk --release --dart-define-from-file=supabase.json
+flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols --dart-define-from-file=supabase.json
 ```
 
 `supabase.json` มี URL และ publishable key ของ Supabase (คีย์สาธารณะตัวเดียวกับที่เว็บใช้)

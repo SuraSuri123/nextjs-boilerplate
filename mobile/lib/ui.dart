@@ -186,7 +186,10 @@ class SheetFrame extends StatelessWidget {
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close), tooltip: 'ปิด'),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('ปิด', style: TextStyle(color: muted)),
+                ),
               ],
             ),
           ),
@@ -275,7 +278,7 @@ class PeriodStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        IconButton(onPressed: onPrev, icon: const Icon(Icons.chevron_left, size: 28), tooltip: 'ก่อนหน้า'),
+        IconButton(onPressed: onPrev, icon: const Glyph('‹', size: 30), tooltip: 'ก่อนหน้า'),
         Expanded(
           child: Text(
             label,
@@ -283,7 +286,11 @@ class PeriodStepper extends StatelessWidget {
             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
           ),
         ),
-        IconButton(onPressed: onNext, icon: const Icon(Icons.chevron_right, size: 28), tooltip: 'ถัดไป'),
+        IconButton(
+          onPressed: onNext,
+          icon: Glyph('›', size: 30, color: onNext == null ? line : null),
+          tooltip: 'ถัดไป',
+        ),
       ],
     );
   }
@@ -539,4 +546,21 @@ class MoveTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A plain text mark used where apps usually put an icon. The app ships no
+/// icon font, so buttons are words or simple characters.
+class Glyph extends StatelessWidget {
+  final String text;
+  final double size;
+  final Color? color;
+  final FontWeight weight;
+  const Glyph(this.text, {super.key, this.size = 22, this.color, this.weight = FontWeight.w600});
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    textAlign: TextAlign.center,
+    style: TextStyle(fontSize: size, height: 1, color: color ?? ink, fontWeight: weight),
+  );
 }

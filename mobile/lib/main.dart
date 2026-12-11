@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'dart:async';
 
@@ -23,7 +22,7 @@ Future<void> main() async {
   );
   final configured = supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty;
   if (configured) {
-    await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseKey);
+    await initAuth();
   }
   runApp(StockApp(configured: configured));
 }
@@ -153,9 +152,9 @@ class _ShellState extends State<Shell> {
             height: 60,
             child: Row(
               children: [
-                _navItem(0, Icons.shopping_cart_outlined, 'ขาย'),
-                _navItem(1, Icons.inventory_2_outlined, 'สต็อก'),
-                if (me!.canViewReports) _navItem(2, Icons.bar_chart, 'สรุปรายได้'),
+                _navItem(0, 'ขาย'),
+                _navItem(1, 'สต็อก'),
+                if (me!.canViewReports) _navItem(2, 'สรุป'),
                 _accountItem(),
               ],
             ),
@@ -189,13 +188,11 @@ class _ShellState extends State<Shell> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.person_outline, color: muted, size: 26),
-            const SizedBox(height: 2),
             Text(
               me!.displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: muted, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 15, color: muted, fontWeight: FontWeight.w500),
             ),
           ],
         ),
@@ -203,7 +200,7 @@ class _ShellState extends State<Shell> {
     );
   }
 
-  Widget _navItem(int t, IconData icon, String label) {
+  Widget _navItem(int t, String label) {
     final on = tab == t;
     final color = on ? brand : muted;
     return Expanded(
@@ -212,12 +209,13 @@ class _ShellState extends State<Shell> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 26),
-            const SizedBox(height: 2),
             Text(
               label,
-              style: TextStyle(fontSize: 12, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
+              style: TextStyle(fontSize: 16, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
             ),
+            const SizedBox(height: 6),
+            // Underline marks the open tab, like the website's text tabs.
+            Container(height: 2, width: 28, color: on ? brand : Colors.transparent),
           ],
         ),
       ),

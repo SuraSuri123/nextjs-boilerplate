@@ -162,12 +162,11 @@ class _SellScreenState extends State<SellScreen> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     hintText: 'ค้นหาสินค้า',
-                    prefixIcon: const Icon(Icons.search, color: faint),
                     suffixIcon: search.text.isEmpty
                         ? null
-                        : IconButton(
-                            icon: const Icon(Icons.close, color: faint),
+                        : TextButton(
                             onPressed: () => setState(search.clear),
+                            child: const Text('ล้าง', style: TextStyle(color: muted)),
                           ),
                   ),
                 ),
@@ -291,7 +290,7 @@ class _SellScreenState extends State<SellScreen> {
           if (inCart != null) ...[
             IconButton(
               onPressed: () => setQty(p, inCart - _step(p)),
-              icon: const Icon(Icons.remove, color: brand),
+              icon: const Glyph('−', size: 26, color: brand),
               tooltip: 'ลด',
             ),
             InkWell(
@@ -307,13 +306,13 @@ class _SellScreenState extends State<SellScreen> {
             ),
             IconButton(
               onPressed: () => setQty(p, inCart + _step(p)),
-              icon: const Icon(Icons.add, color: brand),
+              icon: const Glyph('+', size: 26, color: brand),
               tooltip: 'เพิ่ม',
             ),
           ] else
             IconButton(
               onPressed: out ? null : () => tapProduct(p),
-              icon: Icon(Icons.add, size: 30, color: out ? line : brand),
+              icon: Glyph('+', size: 32, color: out ? line : brand),
               tooltip: 'เพิ่ม ${p.name}',
             ),
         ],
@@ -419,13 +418,12 @@ class _CartSheetState extends State<_CartSheet> {
                         baht(lineTotal(p.price, q)),
                         style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
                       ),
-                      IconButton(
+                      TextButton(
                         onPressed: () {
                           widget.onRemove(p);
                           setState(() {});
                         },
-                        icon: const Icon(Icons.delete_outline, color: faint),
-                        tooltip: 'ลบ ${p.name}',
+                        child: const Text('ลบ', style: TextStyle(color: muted)),
                       ),
                     ],
                   ),

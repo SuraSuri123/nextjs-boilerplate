@@ -96,10 +96,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
           TextField(
             controller: search,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              hintText: 'ค้นหาสินค้าที่จะรับเข้า',
-              prefixIcon: Icon(Icons.search, color: faint),
-            ),
+            decoration: const InputDecoration(hintText: 'ค้นหาสินค้าที่จะรับเข้า'),
           ),
           for (final p in matches)
             InkWell(
@@ -114,7 +111,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                 child: Row(
                   children: [
-                    const Icon(Icons.add, color: brand, size: 20),
+                    const Glyph('+', color: brand),
                     const SizedBox(width: 8),
                     Expanded(child: Text(p.name)),
                     Text('เหลือ ${qty(p.stock)} ${p.unitText}', style: const TextStyle(fontSize: 13, color: muted)),
@@ -181,10 +178,9 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
                         decoration: InputDecoration(hintText: qty(l.product.costPrice)),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'เอาออกจากรายการ',
-                      icon: const Icon(Icons.delete_outline, color: faint),
+                    TextButton(
                       onPressed: () => setState(() => lines.remove(l)),
+                      child: const Text('ลบ', style: TextStyle(color: muted)),
                     ),
                   ],
                 ),

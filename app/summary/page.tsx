@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import ProductSales from '@/components/ProductSales';
 import { useToast } from '@/components/Toast';
 import { incomeSummary, salesOfDay, voidSale } from '@/lib/api';
@@ -126,11 +125,11 @@ function Stepper({
   return (
     <div className="flex items-center justify-between py-1">
       <button onClick={onPrev} aria-label="ก่อนหน้า" className="icon-btn -ml-2">
-        <ChevronLeft className="h-6 w-6" />
+        <span aria-hidden className="text-2xl leading-none">‹</span>
       </button>
       <p className="font-semibold">{label}</p>
       <button onClick={onNext} disabled={nextDisabled} aria-label="ถัดไป" className="icon-btn -mr-2">
-        <ChevronRight className="h-6 w-6" />
+        <span aria-hidden className="text-2xl leading-none">›</span>
       </button>
     </div>
   );
@@ -243,7 +242,7 @@ function DayView({ day }: { day: string }) {
                     disabled={busyId === s.sale_id}
                     className="-ml-1 mt-1 inline-flex items-center gap-1 py-1 text-sm text-red-600 disabled:opacity-50"
                   >
-                    <RotateCcw className="h-4 w-4" /> ยกเลิกบิล
+                    ยกเลิกบิล
                   </button>
                 )}
               </li>

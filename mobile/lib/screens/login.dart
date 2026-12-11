@@ -138,7 +138,11 @@ class _CaptchaState extends State<_Captcha> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ยืนยันว่าไม่ใช่บอท')),
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        title: const Text('ยืนยันว่าไม่ใช่บอท'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('ยกเลิก'))],
+      ),
       body: WebViewWidget(controller: web),
     );
   }

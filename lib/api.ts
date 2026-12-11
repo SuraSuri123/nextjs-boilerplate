@@ -5,12 +5,10 @@
 
 import { createClient } from '@/lib/supabase/client';
 import type {
-  CartLine,
   Profile,
   StaffMember,
   StaffPerms,
   MoveReason,
-  PaymentMethod,
   Product,
   ProductInput,
   ProductSalesRow,
@@ -182,12 +180,6 @@ export function receiveStock(productId: number, quantity: number, unitCost: numb
 
 export function adjustStock(productId: number, counted: number, note: string | null) {
   return unwrap<number>(db().rpc('adjust_stock', { p_product_id: productId, p_counted: counted, p_note: note }));
-}
-
-export function checkout(items: CartLine[], payment: PaymentMethod, discount: number) {
-  return unwrap<{ sale_id: number; total_amount: number }>(
-    db().rpc('process_checkout', { p_items: items, p_payment_method: payment, p_discount_amount: discount })
-  );
 }
 
 export function voidSale(saleId: number): Promise<void> {

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import StockTabs from '@/components/StockTabs';
 import { useToast } from '@/components/Toast';
 import { stockReport } from '@/lib/api';
@@ -62,7 +61,7 @@ export default function StockReportPage() {
         <StockTabs />
         <div className="flex items-center gap-2 px-4 py-1">
           <button onClick={() => setMonth(addMonths(month, -1))} className="icon-btn -ml-2" aria-label="เดือนก่อน">
-            <ChevronLeft className="h-6 w-6" />
+            <span aria-hidden className="text-2xl leading-none">‹</span>
           </button>
           <p className="flex-1 text-center font-semibold">{monthLabel(month)}</p>
           <button
@@ -71,7 +70,7 @@ export default function StockReportPage() {
             className="icon-btn -mr-2"
             aria-label="เดือนถัดไป"
           >
-            <ChevronRight className="h-6 w-6" />
+            <span aria-hidden className="text-2xl leading-none">›</span>
           </button>
         </div>
       </header>

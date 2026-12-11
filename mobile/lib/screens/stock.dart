@@ -175,23 +175,22 @@ class _ProductsTabState extends State<ProductsTab> {
                       child: TextField(
                         controller: search,
                         onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: 'ค้นหาชื่อ / รหัส',
-                          prefixIcon: Icon(Icons.search, color: faint),
-                        ),
+                        decoration: const InputDecoration(hintText: 'ค้นหาชื่อ / รหัส'),
                       ),
                     ),
                     if (me!.canReceive)
-                      IconButton(
-                        tooltip: 'รับของเข้าหลายรายการ',
-                        icon: const Icon(Icons.move_to_inbox_outlined, size: 26),
+                      TextButton(
                         onPressed: () => openSheet(
                           context,
                           (_) => BatchReceiveSheet(products: products, onDone: _done, onError: _error),
                         ),
+                        child: const Text(
+                          'รับเข้า',
+                          style: TextStyle(color: brand, fontWeight: FontWeight.w600),
+                        ),
                       ),
                     if (me!.canEditProducts)
-                      FilledButton.icon(
+                      FilledButton(
                         style: FilledButton.styleFrom(
                           minimumSize: const Size(0, 46),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -211,8 +210,7 @@ class _ProductsTabState extends State<ProductsTab> {
                             ),
                           ),
                         ),
-                        icon: const Icon(Icons.add),
-                        label: const Text('เพิ่ม'),
+                        child: const Text('เพิ่ม'),
                       ),
                   ],
                 ),
@@ -270,9 +268,8 @@ class _ProductsTabState extends State<ProductsTab> {
                               ),
                       ),
                       if (category != null && me!.canEditProducts)
-                        IconButton(
-                          tooltip: 'แก้ชื่อหมวด',
-                          icon: const Icon(Icons.edit_outlined, size: 18, color: muted),
+                        TextButton(
+                          child: const Text('แก้ชื่อ', style: TextStyle(color: muted, fontSize: 14)),
                           onPressed: () async {
                             final newName = await openSheet<String>(context, (_) => _RenameCategory(name: category!));
                             if (newName != null) {
@@ -297,7 +294,7 @@ class _ProductsTabState extends State<ProductsTab> {
                                 _sortLabels[sort]!,
                                 style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                               ),
-                              const Icon(Icons.arrow_drop_down),
+                              const Glyph(' ▾', size: 14, color: muted),
                             ],
                           ),
                         ),
@@ -900,6 +897,7 @@ class _ProductFormState extends State<ProductForm> {
             ),
           ),
           DropdownButtonFormField<String>(
+            icon: const Glyph('▾', size: 14, color: muted),
             initialValue: unit,
             decoration: const InputDecoration(),
             items: [

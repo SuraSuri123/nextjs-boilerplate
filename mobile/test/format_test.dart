@@ -59,9 +59,9 @@ void main() {
     expect(p.unitText, 'กก.');
   });
 
-  test('photos become small JPEGs on white', () {
+  testWidgets('photos become small JPEGs on white', (tester) async {
     final png = img.Image(width: 1200, height: 900, numChannels: 4); // fully transparent
-    final out = toJpeg(img.encodePng(png));
+    final out = (await tester.runAsync(() => toJpeg(img.encodePng(png))))!;
     expect(out[0], 0xFF);
     expect(out[1], 0xD8);
     final back = img.decodeJpg(out)!;

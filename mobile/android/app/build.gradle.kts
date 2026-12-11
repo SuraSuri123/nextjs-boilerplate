@@ -39,6 +39,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // R8: drop unused Java/Kotlin code and resources from the APK.
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
 }

@@ -2,7 +2,6 @@
 
 /* eslint-disable @next/next/no-img-element -- small Supabase Storage files or a local preview */
 import { useRef } from 'react';
-import { ImagePlus } from 'lucide-react';
 
 /** Photo of a product with "choose / change / remove" as plain text actions. */
 export default function ImagePicker({
@@ -29,7 +28,7 @@ export default function ImagePicker({
         {url ? (
           <img src={url} alt="" className="h-20 w-20 object-cover" />
         ) : (
-          <ImagePlus className="h-7 w-7" strokeWidth={1.5} />
+          <span className="text-xs">เพิ่มรูป</span>
         )}
       </button>
       <div className="flex flex-col items-start gap-1 text-sm">

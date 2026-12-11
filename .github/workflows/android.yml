@@ -75,13 +75,25 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          # arm64 only: nearly every Android phone in use; a third of the size of
+          # the all-phones APK. --obfuscate scrambles names; the symbols to read
+          # crash reports are kept as a separate artifact.
           flutter build apk --release \
+            --target-platform android-arm64 \
+            --obfuscate --split-debug-info=build/symbols \
             --build-number=${{ github.run_number }} \
             --dart-define-from-file=supabase.json
           cp build/app/outputs/flutter-apk/app-release.apk "stock-app-${{ github.run_number }}.apk"
+          ls -l stock-app-*.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: stock-app-apk
           path: mobile/stock-app-*.apk
+          retention-days: 90
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stock-app-symbols
+          path: mobile/build/symbols
           retention-days: 90

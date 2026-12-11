@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
@@ -5,30 +7,44 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui.dart';
 
-/// Take or choose a photo, shrunk on the phone to at most 480px so a
+/// Take or choose a photo, shrunk by Android itself to at most 480px so a
 /// 4 MB camera photo becomes a few dozen KB and lists stay fast.
-/// The photo bucket only takes JPEG or WebP, so anything else is re-encoded.
+/// The photo bucket only takes JPEG or WebP, so anything else (a PNG
+/// screenshot, say) is decoded by the phone and re-encoded as JPEG.
 Future<Uint8List?> pickPhoto(ImageSource source) async {
   final f = await ImagePicker().pickImage(source: source, maxWidth: 480, maxHeight: 480, imageQuality: 78);
   if (f == null) return null;
   final bytes = await f.readAsBytes();
   final isJpeg = bytes.length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
-  return isJpeg ? bytes : compute(toJpeg, bytes);
+  return isJpeg ? bytes : toJpeg(bytes);
 }
 
-/// Re-encode any picture as JPEG, at most 480px, on a white background.
-Uint8List toJpeg(Uint8List bytes) {
-  final decoded = img.decodeImage(bytes);
-  if (decoded == null) throw Exception('เปิดไฟล์รูปไม่ได้');
-  var image = decoded;
-  if (image.width > 480 || image.height > 480) {
-    image = image.width >= image.height ? img.copyResize(image, width: 480) : img.copyResize(image, height: 480);
-  }
-  // Transparent PNGs get a white background, like the website.
-  final flat = img.Image(width: image.width, height: image.height)..clear(img.ColorRgb8(255, 255, 255));
-  img.compositeImage(flat, image);
-  return img.encodeJpg(flat, quality: 78);
+/// Any picture the phone can open → JPEG, at most 480px, on a white background.
+/// Only the image package's JPEG encoder is used; decoding is the phone's.
+Future<Uint8List> toJpeg(Uint8List bytes) async {
+  final codec = await ui.instantiateImageCodec(bytes);
+  final frame = (await codec.getNextFrame()).image;
+  final scale = 480 / (frame.width > frame.height ? frame.width : frame.height);
+  final w = scale < 1 ? (frame.width * scale).round() : frame.width;
+  final h = scale < 1 ? (frame.height * scale).round() : frame.height;
+  final rec = ui.PictureRecorder();
+  ui.Canvas(rec)
+    ..drawColor(const Color(0xFFFFFFFF), BlendMode.src)
+    ..drawImageRect(
+      frame,
+      Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble()),
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+  final flat = await rec.endRecording().toImage(w, h);
+  final rgba = (await flat.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+  frame.dispose();
+  flat.dispose();
+  return compute(_encode, (w, h, rgba.buffer.asUint8List()));
 }
+
+Uint8List _encode((int, int, Uint8List) r) =>
+    img.encodeJpg(img.Image.fromBytes(width: r.$1, height: r.$2, bytes: r.$3.buffer, numChannels: 4), quality: 78);
 
 /// Photo with "ถ่ายรูป / เลือกรูป / ลบรูป" beside it.
 class PhotoPicker extends StatelessWidget {
@@ -68,18 +84,16 @@ class PhotoPicker extends StatelessWidget {
           child: Wrap(
             spacing: 4,
             children: [
-              TextButton.icon(
+              TextButton(
                 onPressed: busy ? null : () => _pick(ImageSource.camera),
-                icon: const Icon(Icons.photo_camera_outlined, color: brand),
-                label: const Text(
+                child: const Text(
                   'ถ่ายรูป',
                   style: TextStyle(color: brand, fontWeight: FontWeight.w600),
                 ),
               ),
-              TextButton.icon(
+              TextButton(
                 onPressed: busy ? null : () => _pick(ImageSource.gallery),
-                icon: const Icon(Icons.image_outlined, color: brand),
-                label: const Text(
+                child: const Text(
                   'เลือกรูป',
                   style: TextStyle(color: brand, fontWeight: FontWeight.w600),
                 ),

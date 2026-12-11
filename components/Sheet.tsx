@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
 
 /** Bottom sheet for phones; a centered panel on wide screens. */
 export default function Sheet({
@@ -37,8 +36,8 @@ export default function Sheet({
       >
         <div className="flex items-center justify-between px-5 pb-2 pt-4">
           <h2 className="text-lg font-bold">{title}</h2>
-          <button onClick={onClose} aria-label="ปิด" className="icon-btn -mr-2 text-slate-500">
-            <X className="h-6 w-6" />
+          <button onClick={onClose} className="-mr-2 px-2 py-2 text-slate-500">
+            ปิด
           </button>
         </div>
         <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-4">{children}</div>
