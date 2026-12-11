@@ -40,13 +40,25 @@ if (WEB) {
     const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     const page = await ctx.newPage();
     watch(page, `web ${size.name}`);
+    // Cloudflare's check only works on the real site: a stand-in widget
+    // that passes at once, so sign-in can go ahead here.
+    await ctx.route('https://challenges.cloudflare.com/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.turnstile = {
+          render(el, o) { el.textContent = 'CAPTCHA (stand-in)'; setTimeout(() => o.callback('test-token'), 50); return 'w1'; },
+          reset() {},
+        };`,
+      }),
+    );
     await page.goto(`${WEB}/login`);
-    await page.waitForLoadState('networkidle');
+    const button = page.locator('form button');
+    await button.and(page.locator(':enabled')).waitFor({ timeout: 15000 });
     if (size.name === 'phone') await page.screenshot({ path: `${out}/web-${size.name}-login.png` });
     const inputs = page.locator('input');
     await inputs.nth(0).fill('rene@example.com');
     await inputs.nth(1).fill('123456');
-    await page.keyboard.press('Enter');
+    await button.click();
     await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 });
     for (const path of WEB_PAGES) {
       await page.goto(WEB + path);
