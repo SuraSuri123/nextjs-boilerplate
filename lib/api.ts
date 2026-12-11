@@ -15,6 +15,7 @@ import type {
   ReceiveLine,
   RemoveReason,
   Sale,
+  Shift,
   StockMove,
   StockReportRow,
   SummaryRow,
@@ -90,6 +91,17 @@ export async function signOut(): Promise<void> {
 
 export async function listStaff(): Promise<StaffMember[]> {
   return unwrap<StaffMember[]>(db().rpc('staff_list'));
+}
+
+/** The shop's name and what its receipts say (owner only). */
+export function saveStoreSettings(s: {
+  name: string;
+  receipt_name: string | null;
+  receipt_address: string | null;
+  receipt_phone: string | null;
+  receipt_footer: string | null;
+}) {
+  return unwrap<void>(db().rpc('save_store_settings', { p: s }));
 }
 
 export function updateStaff(userId: string, change: { display_name?: string; perms?: Partial<StaffPerms> }) {
@@ -192,6 +204,16 @@ export async function salesOfDay(day: string): Promise<Sale[]> {
   return rows.map((s) => ({
     ...num(s, ['subtotal', 'discount_amount', 'total_amount', 'cost_amount']),
     sale_items: s.sale_items.map((i) => num(i, ['quantity', 'unit_price', 'unit_cost', 'subtotal'])),
+  }));
+}
+
+/** Cash-drawer shifts opened on one Thai day (owner report, v7). */
+export async function shiftsOfDay(day: string): Promise<Shift[]> {
+  const rows = await unwrap<Shift[]>(db().rpc('shifts_of_day', { p_day: day }));
+  return rows.map((r) => ({
+    ...num(r, ['opening_cash', 'sales_total', 'cash_sales', 'transfer_sales', 'cash_in', 'cash_out', 'expected_cash']),
+    counted_cash: r.counted_cash == null ? null : Number(r.counted_cash),
+    difference: r.difference == null ? null : Number(r.difference),
   }));
 }
 

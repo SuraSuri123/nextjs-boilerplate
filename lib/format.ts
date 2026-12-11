@@ -9,6 +9,7 @@ export const UNIT_LABELS: Record<ProductUnit, string> = {
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cash: 'เงินสด',
   transfer: 'โอน/สแกน',
+  mixed: 'เงินสด+โอน',
 };
 
 const bahtFmt = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

@@ -2,7 +2,7 @@
 // Keep this file in step with the schema: a Rust API or Flutter app can mirror it.
 
 export type ProductUnit = 'item' | 'kg' | 'pack';
-export type PaymentMethod = 'cash' | 'transfer';
+export type PaymentMethod = 'cash' | 'transfer' | 'mixed';
 export type SaleStatus = 'completed' | 'voided';
 
 export interface Product {
@@ -37,15 +37,42 @@ export interface Sale {
   sale_id: number;
   sale_date: string;
   payment_method: PaymentMethod;
+  receipt_no?: string | null;
   subtotal: number;
   discount_amount: number;
   total_amount: number;
+  cash_amount?: number;
+  transfer_amount?: number;
+  cash_received?: number | null;
   cost_amount: number;
   status: SaleStatus;
   voided_at: string | null;
   created_by_name?: string | null;
   voided_by_name?: string | null;
+  offline?: boolean;
+  check_note?: string | null;
   sale_items: SaleItem[];
+}
+
+/** One cash-drawer shift from the app (v7). */
+export interface Shift {
+  shift_id: string;
+  device_tag: string;
+  opened_at: string;
+  opened_by_name: string | null;
+  closed_at: string | null;
+  closed_by_name: string | null;
+  opening_cash: number;
+  counted_cash: number | null;
+  note: string | null;
+  bills: number;
+  sales_total: number;
+  cash_sales: number;
+  transfer_sales: number;
+  cash_in: number;
+  cash_out: number;
+  expected_cash: number;
+  difference: number | null;
 }
 
 export interface SummaryRow {
@@ -141,6 +168,15 @@ export interface Profile extends StaffPerms {
   role: Role;
   store_id: number;
   store_name: string;
+  receipt?: ReceiptSettings;
+}
+
+/** What the shop's receipts say (v6). */
+export interface ReceiptSettings {
+  name: string;
+  address: string | null;
+  phone: string | null;
+  footer: string | null;
 }
 
 export interface StaffMember extends StaffPerms {

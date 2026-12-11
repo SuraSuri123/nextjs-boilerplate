@@ -16,6 +16,10 @@
 --     who is calling, which shop they belong to and what they may do.
 --   * v5: every row belongs to a shop (store_id), so one database can
 --     serve several shops later without rebuilding.
+--   * v6: receipts (number from the phone) and split cash/transfer payment.
+--   * v7: bills kept on the phone while offline are sent later and always
+--     accepted (check_note tells the owner what to look at); shifts with
+--     cash drawer count.
 -- =====================================================================
 
 create table if not exists products (
@@ -142,6 +146,98 @@ create index if not exists staff_store_idx on staff (store_id);
 alter table sales           add column if not exists created_by uuid references auth.users (id) on delete set null;
 alter table sales           add column if not exists voided_by  uuid references auth.users (id) on delete set null;
 alter table stock_movements add column if not exists created_by uuid references auth.users (id) on delete set null;
+
+-- =====================================================================
+-- v6: receipts and split payment
+-- =====================================================================
+
+-- What the shop prints at the top and bottom of a receipt.
+alter table stores add column if not exists receipt_name    text;
+alter table stores add column if not exists receipt_address text;
+alter table stores add column if not exists receipt_phone   text;
+alter table stores add column if not exists receipt_footer  text;
+
+-- A bill can be paid partly in cash and partly by transfer.
+-- payment_method: cash, transfer, or mixed (both).
+alter table sales add column if not exists cash_amount     numeric(12,2);
+alter table sales add column if not exists transfer_amount numeric(12,2);
+update sales set
+  cash_amount     = case when payment_method = 'cash' then total_amount else 0 end,
+  transfer_amount = case when payment_method = 'transfer' then total_amount else 0 end
+where cash_amount is null or transfer_amount is null;
+alter table sales alter column cash_amount set default 0;
+alter table sales alter column cash_amount set not null;
+alter table sales alter column transfer_amount set default 0;
+alter table sales alter column transfer_amount set not null;
+alter table sales drop constraint if exists sales_payment_method_check;
+alter table sales add constraint sales_payment_method_check check (payment_method in ('cash', 'transfer', 'mixed'));
+alter table sales drop constraint if exists sales_payment_split_check;
+alter table sales add constraint sales_payment_split_check
+  check (cash_amount >= 0 and transfer_amount >= 0 and cash_amount + transfer_amount = total_amount);
+
+-- Money the customer handed over (for the change line on the receipt).
+alter table sales add column if not exists cash_received numeric(12,2);
+
+-- Receipt number from the phone: <phone tag>-<running number>, e.g. K7Q2-000123.
+-- client_id: the phone's own id for the bill; sending it twice saves it once.
+alter table sales add column if not exists receipt_no text;
+alter table sales add column if not exists client_id  uuid;
+create unique index if not exists sales_store_receipt_key on sales (store_id, receipt_no) where receipt_no is not null;
+create unique index if not exists sales_client_key on sales (client_id) where client_id is not null;
+
+-- =====================================================================
+-- v7: selling without internet, and shifts (cash drawer)
+-- =====================================================================
+
+-- A shift belongs to one phone (one cash drawer). Opened with the float,
+-- closed with the cash counted. client_id comes from the phone, so a shift
+-- opened offline is saved once however often it is sent.
+create table if not exists shifts (
+  shift_id      bigint generated always as identity primary key,
+  store_id      bigint not null references stores (store_id),
+  client_id     uuid not null unique,
+  device_tag    text,
+  opened_by     uuid references auth.users (id) on delete set null,
+  opened_at     timestamptz not null,
+  opening_cash  numeric(12,2) not null check (opening_cash >= 0),
+  closed_by     uuid references auth.users (id) on delete set null,
+  closed_at     timestamptz,
+  counted_cash  numeric(12,2) check (counted_cash >= 0),
+  expected_cash numeric(12,2),
+  note          text,
+  created_at    timestamptz not null default now()
+);
+create index if not exists shifts_store_opened_idx on shifts (store_id, opened_at);
+
+-- Cash put into or taken out of the drawer during a shift (not sales).
+create table if not exists shift_cash_moves (
+  move_id    bigint generated always as identity primary key,
+  store_id   bigint not null references stores (store_id),
+  shift_id   bigint not null references shifts (shift_id) on delete cascade,
+  client_id  uuid not null unique,
+  kind       text not null check (kind in ('in', 'out')),
+  amount     numeric(12,2) not null check (amount > 0),
+  note       text,
+  moved_at   timestamptz not null,
+  created_by uuid references auth.users (id) on delete set null
+);
+create index if not exists shift_cash_moves_shift_idx on shift_cash_moves (shift_id);
+
+alter table shifts           enable row level security;
+alter table shift_cash_moves enable row level security;
+
+alter table sales add column if not exists shift_id    bigint references shifts (shift_id);
+-- Sold while the phone had no internet: sale_date is the phone's time and
+-- received_at is when the bill reached the database.
+alter table sales add column if not exists offline     boolean not null default false;
+alter table sales add column if not exists received_at timestamptz not null default now();
+-- Something the owner should look at, e.g. "สต็อกไม่พอ" or "ราคาไม่ตรง".
+alter table sales add column if not exists check_note  text;
+create index if not exists sales_shift_idx on sales (shift_id);
+
+-- An offline sale can take stock below zero (the goods were on the shelf but
+-- the count was wrong). Everything else still refuses to go below zero.
+alter table products drop constraint if exists products_stock_quantity_check;
 
 -- The signed-in caller, or an error when they are not an active member of a shop.
 create or replace function private.me() returns staff
@@ -310,7 +406,7 @@ declare
 begin
   foreach r in array array['anon', 'authenticated'] loop
     if exists (select 1 from pg_roles where rolname = r) then
-      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements from %I', r);
+      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves from %I', r);
       execute format('revoke all on all sequences in schema public from %I', r);
       execute format('revoke all on schema private from %I', r);
     end if;
@@ -332,6 +428,10 @@ language sql stable security definer set search_path = public as $$
     'role', s.role,
     'store_id', s.store_id,
     'store_name', st.name,
+    'receipt', jsonb_build_object(
+      'name', coalesce(st.receipt_name, st.name), 'address', st.receipt_address,
+      'phone', st.receipt_phone, 'footer', st.receipt_footer
+    ),
     'can_void', private.allowed(s, 'void'),
     'can_receive', private.allowed(s, 'receive'),
     'can_adjust', private.allowed(s, 'adjust'),
@@ -421,6 +521,25 @@ begin
                      updated_at = now()
     where user_id = v_me.user_id;
   end if;
+end $$;
+
+-- save_store_settings: the shop's name and what its receipts say (owner only).
+create or replace function save_store_settings(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me   staff := private.need('owner');
+  v_name text := private.clean(p->>'name', 80, 'ชื่อร้าน');
+begin
+  if v_name is null then
+    raise exception 'กรุณาใส่ชื่อร้าน';
+  end if;
+  update stores set
+    name            = v_name,
+    receipt_name    = private.clean(p->>'receipt_name', 80, 'ชื่อบนใบเสร็จ'),
+    receipt_address = private.clean(p->>'receipt_address', 200, 'ที่อยู่'),
+    receipt_phone   = private.clean(p->>'receipt_phone', 40, 'เบอร์โทร'),
+    receipt_footer  = private.clean(p->>'receipt_footer', 200, 'ข้อความท้ายใบเสร็จ')
+  where store_id = v_me.store_id;
 end $$;
 
 -- =====================================================================
@@ -756,64 +875,158 @@ end $$;
 -- Selling
 -- =====================================================================
 
--- process_checkout: record one sale and take the stock out, all or nothing.
--- p_items: [{"product_id": 1, "quantity": 2}, ...]
+-- One bill as the receipt shows it (no cost prices).
+create or replace function private.receipt_json(p_sale_id bigint) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'sale_id', s.sale_id, 'sale_date', s.sale_date, 'receipt_no', s.receipt_no,
+    'payment_method', s.payment_method, 'subtotal', s.subtotal, 'discount_amount', s.discount_amount,
+    'total_amount', s.total_amount, 'cash_amount', s.cash_amount, 'transfer_amount', s.transfer_amount,
+    'cash_received', s.cash_received, 'status', s.status, 'created_by_name', cb.display_name,
+    'offline', s.offline, 'check_note', s.check_note,
+    'sale_items', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'sale_item_id', i.sale_item_id, 'product_id', i.product_id, 'product_name', i.product_name,
+        'unit', i.unit, 'quantity', i.quantity, 'unit_price', i.unit_price, 'subtotal', i.subtotal
+      ) order by i.sale_item_id)
+      from sale_items i where i.sale_id = s.sale_id
+    ), '[]'::jsonb)
+  )
+  from sales s left join staff cb on cb.user_id = s.created_by
+  where s.sale_id = p_sale_id;
+$$;
+
+-- checkout_sale: record one sale and take the stock out, all or nothing.
+-- p_sale: {
+--   "items": [{"product_id": 1, "quantity": 2}, ...],
+--   "discount": 0,
+--   "pay": "cash" | "transfer" | "mixed",
+--   "transfer": 50,          -- mixed only: the part paid by transfer
+--   "cash_received": 100,    -- optional: money handed over, for the change line
+--   "receipt_no": "K7Q2-000123", "client_id": "<uuid>",  -- optional, from the app
+--   "shift_id": "<uuid of the shift on the phone>",       -- optional
+--   "offline": true, "sold_at": "<phone time>"             -- a bill kept on the phone while offline
+-- }
+-- Offline bills are always accepted, because the goods have already left
+-- the shop: the price on the phone is used and stock may go below zero.
+-- Either is written in check_note for the owner.
 -- Prices and costs are read from the database, never trusted from the phone.
-create or replace function process_checkout(
-  p_items jsonb, p_payment_method text, p_discount_amount numeric default 0
-) returns jsonb
+-- The same client_id sent twice returns the first sale instead of a second one.
+create or replace function checkout_sale(p_sale jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_me       staff := private.need('sell');
+  v_items    jsonb := p_sale->'items';
+  v_pay      text := p_sale->>'pay';
+  v_client   uuid;
+  v_receipt  text := nullif(trim(p_sale->>'receipt_no'), '');
   v_sale_id  bigint;
   v_item     record;
   v_prod     products%rowtype;
   v_line     numeric;
   v_subtotal numeric := 0;
   v_cost     numeric := 0;
-  v_discount numeric := private.check_money(coalesce(p_discount_amount, 0), 'ส่วนลด');
+  v_discount numeric := private.check_money(coalesce((p_sale->>'discount')::numeric, 0), 'ส่วนลด');
+  v_total    numeric;
+  v_transfer numeric;
+  v_received numeric := (p_sale->>'cash_received')::numeric;
+  v_old      sales%rowtype;
+  v_offline  boolean := coalesce((p_sale->>'offline')::boolean, false);
+  v_sold_at  timestamptz := now();
+  v_shift    bigint;
+  v_price    numeric;
+  v_notes    text[] := '{}';
 begin
-  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+  if jsonb_typeof(p_sale) is distinct from 'object' then
+    raise exception 'ข้อมูลการขายไม่ถูกต้อง';
+  end if;
+  begin
+    v_client := (p_sale->>'client_id')::uuid;
+  exception when others then
+    raise exception 'รหัสบิลไม่ถูกต้อง';
+  end;
+  if v_client is not null then
+    select * into v_old from sales where client_id = v_client;
+    if found then
+      if v_old.store_id <> v_me.store_id then
+        raise exception 'รหัสบิลไม่ถูกต้อง';
+      end if;
+      return private.receipt_json(v_old.sale_id) || jsonb_build_object('duplicate', true);
+    end if;
+  end if;
+  if v_receipt is not null and v_receipt !~ '^[A-Z0-9]{2,8}-[0-9]{1,9}$' then
+    raise exception 'เลขที่ใบเสร็จไม่ถูกต้อง';
+  end if;
+  if v_items is null or jsonb_typeof(v_items) <> 'array' or jsonb_array_length(v_items) = 0 then
     raise exception 'ไม่มีสินค้าในรายการขาย';
   end if;
-  if jsonb_array_length(p_items) > 200 then
+  if jsonb_array_length(v_items) > 200 then
     raise exception 'รายการมากเกินไป';
   end if;
-  if p_payment_method is null or p_payment_method not in ('cash', 'transfer') then
+  if v_pay is null or v_pay not in ('cash', 'transfer', 'mixed') then
     raise exception 'วิธีชำระเงินไม่ถูกต้อง';
   end if;
+  if v_received is not null then
+    perform private.check_money(v_received, 'เงินที่รับมา');
+  end if;
+  if v_offline and p_sale->>'sold_at' is not null then
+    v_sold_at := least((p_sale->>'sold_at')::timestamptz, now());
+    if v_sold_at < now() - interval '40 days' then
+      raise exception 'บิลเก่าเกิน 40 วัน ส่งเข้าระบบไม่ได้';
+    end if;
+  end if;
+  if p_sale->>'shift_id' is not null then
+    select shift_id into v_shift from shifts
+    where client_id = (p_sale->>'shift_id')::uuid and store_id = v_me.store_id;
+  end if;
 
-  insert into sales (store_id, payment_method, subtotal, discount_amount, total_amount, cost_amount, created_by)
-  values (v_me.store_id, p_payment_method, 0, 0, 0, 0, v_me.user_id)
+  insert into sales (store_id, payment_method, subtotal, discount_amount, total_amount, cost_amount,
+                     cash_amount, transfer_amount, created_by, receipt_no, client_id,
+                     sale_date, offline, shift_id)
+  values (v_me.store_id, v_pay, 0, 0, 0, 0, 0, 0, v_me.user_id, v_receipt, v_client,
+          v_sold_at, v_offline, v_shift)
   returning sale_id into v_sale_id;
 
   -- Merge duplicate lines and lock rows in a fixed order (no deadlocks).
   for v_item in
-    select (e->>'product_id')::bigint as product_id, sum((e->>'quantity')::numeric) as quantity
-    from jsonb_array_elements(p_items) e
+    select (e->>'product_id')::bigint as product_id, sum((e->>'quantity')::numeric) as quantity,
+           max((e->>'unit_price')::numeric) as unit_price
+    from jsonb_array_elements(v_items) e
     group by 1
     order by 1
   loop
     perform private.check_qty(v_item.quantity);
     select * into v_prod from products
     where product_id = v_item.product_id and store_id = v_me.store_id for update;
-    if not found or not v_prod.is_active then
+    -- Offline: a product hidden in the meantime was still on the shelf.
+    if not found or (not v_prod.is_active and not v_offline) then
       raise exception 'ไม่พบสินค้า (รหัส %)', v_item.product_id;
     end if;
     if v_prod.unit <> 'kg' and v_item.quantity <> trunc(v_item.quantity) then
       raise exception '% ต้องขายเป็นจำนวนเต็ม', v_prod.name;
     end if;
     if v_prod.stock_quantity < v_item.quantity then
-      raise exception '% เหลือไม่พอ (เหลือ %)', v_prod.name, v_prod.stock_quantity;
+      if not v_offline then
+        raise exception '% เหลือไม่พอ (เหลือ %)', v_prod.name, v_prod.stock_quantity;
+      end if;
+      v_notes := v_notes || format('%s สต็อกไม่พอ', v_prod.name);
     end if;
 
-    v_line := round(v_prod.price * v_item.quantity, 2);
+    v_price := v_prod.price;
+    if v_offline and v_item.unit_price is not null then
+      v_price := private.check_money(v_item.unit_price, 'ราคา');
+      if v_price <> v_prod.price then
+        v_notes := v_notes || format('%s ราคาในมือถือ %s ราคาปัจจุบัน %s', v_prod.name, v_price, v_prod.price);
+      end if;
+    end if;
+
+    v_line := round(v_price * v_item.quantity, 2);
     v_subtotal := v_subtotal + v_line;
     v_cost := v_cost + round(v_prod.cost_price * v_item.quantity, 2);
 
     insert into sale_items (store_id, sale_id, product_id, product_name, unit, quantity, unit_price, unit_cost, subtotal)
     values (v_me.store_id, v_sale_id, v_prod.product_id, v_prod.name, v_prod.unit, v_item.quantity,
-            v_prod.price, v_prod.cost_price, v_line);
+            v_price, v_prod.cost_price, v_line);
 
     update products set stock_quantity = stock_quantity - v_item.quantity, updated_at = now()
     where product_id = v_prod.product_id;
@@ -824,17 +1037,195 @@ begin
   end loop;
 
   if v_discount > v_subtotal then
-    raise exception 'ส่วนลดมากกว่ายอดขาย';
+    if not v_offline then
+      raise exception 'ส่วนลดมากกว่ายอดขาย';
+    end if;
+    v_discount := v_subtotal;
+  end if;
+  v_total := v_subtotal - v_discount;
+
+  v_transfer := case v_pay
+    when 'cash' then 0
+    when 'transfer' then v_total
+    else private.check_money(coalesce((p_sale->>'transfer')::numeric, 0), 'ยอดโอน')
+  end;
+  if v_transfer > v_total then
+    if not v_offline then
+      raise exception 'ยอดโอนมากกว่ายอดสุทธิ (%)', v_total;
+    end if;
+    v_transfer := v_total;
+  end if;
+  if v_received is not null and v_received < v_total - v_transfer and not v_offline then
+    raise exception 'เงินสดที่รับมาไม่พอ (ต้องได้ %)', v_total - v_transfer;
   end if;
 
   update sales set
     subtotal = v_subtotal,
     discount_amount = v_discount,
-    total_amount = v_subtotal - v_discount,
-    cost_amount = v_cost
+    total_amount = v_total,
+    cost_amount = v_cost,
+    cash_amount = v_total - v_transfer,
+    transfer_amount = v_transfer,
+    cash_received = case when v_total - v_transfer > 0 then v_received end,
+    check_note = nullif(array_to_string(v_notes, ', '), '')
   where sale_id = v_sale_id;
 
-  return jsonb_build_object('sale_id', v_sale_id, 'total_amount', v_subtotal - v_discount);
+  return private.receipt_json(v_sale_id) || jsonb_build_object('duplicate', false);
+exception
+  when unique_violation then
+    raise exception 'เลขที่ใบเสร็จ % ซ้ำ', v_receipt;
+end $$;
+
+-- process_checkout: the v5 call, kept so older app versions still sell.
+create or replace function process_checkout(
+  p_items jsonb, p_payment_method text, p_discount_amount numeric default 0
+) returns jsonb
+language sql security definer set search_path = public as $$
+  select checkout_sale(jsonb_build_object(
+    'items', p_items, 'pay', p_payment_method, 'discount', coalesce(p_discount_amount, 0)
+  ));
+$$;
+
+-- ---------------------------------------------------------------------
+-- Shifts. Every call is safe to send twice (client_id from the phone),
+-- so the phone can keep them while offline and send them later in order.
+-- ---------------------------------------------------------------------
+
+-- What a shift should have in the drawer: float + cash sales + cash in - cash out.
+create or replace function private.shift_json(p_shift_id bigint) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'shift_id', sh.client_id, 'device_tag', sh.device_tag,
+    'opened_at', sh.opened_at, 'opened_by_name', ob.display_name,
+    'closed_at', sh.closed_at, 'closed_by_name', cb.display_name,
+    'opening_cash', sh.opening_cash, 'counted_cash', sh.counted_cash, 'note', sh.note,
+    'bills', x.bills, 'sales_total', x.sales_total, 'cash_sales', x.cash_sales, 'transfer_sales', x.transfer_sales,
+    'cash_in', m.cash_in, 'cash_out', m.cash_out,
+    'expected_cash', coalesce(sh.expected_cash, sh.opening_cash + x.cash_sales + m.cash_in - m.cash_out),
+    'difference', sh.counted_cash - coalesce(sh.expected_cash, sh.opening_cash + x.cash_sales + m.cash_in - m.cash_out)
+  )
+  from shifts sh
+  left join staff ob on ob.user_id = sh.opened_by
+  left join staff cb on cb.user_id = sh.closed_by
+  cross join lateral (
+    select count(*)::int as bills, coalesce(sum(total_amount), 0) as sales_total,
+           coalesce(sum(cash_amount), 0) as cash_sales, coalesce(sum(transfer_amount), 0) as transfer_sales
+    from sales where shift_id = sh.shift_id and status = 'completed'
+  ) x
+  cross join lateral (
+    select coalesce(sum(amount) filter (where kind = 'in'), 0) as cash_in,
+           coalesce(sum(amount) filter (where kind = 'out'), 0) as cash_out
+    from shift_cash_moves where shift_id = sh.shift_id
+  ) m
+  where sh.shift_id = p_shift_id;
+$$;
+
+-- When the phone says something happened: its time, but never in the future
+-- and not absurdly old.
+create or replace function private.phone_time(p_at text) returns timestamptz
+language plpgsql stable as $$
+declare
+  v timestamptz := coalesce(p_at::timestamptz, now());
+begin
+  if v > now() then
+    v := now();
+  end if;
+  if v < now() - interval '40 days' then
+    raise exception 'ข้อมูลเก่าเกิน 40 วัน ส่งเข้าระบบไม่ได้';
+  end if;
+  return v;
+end $$;
+
+-- shift_open: {"client_id", "opening_cash", "opened_at", "device_tag"}
+create or replace function shift_open(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me  staff := private.need('sell');
+  v_id  bigint;
+  v_tag text := private.clean(p->>'device_tag', 8, 'รหัสเครื่อง');
+begin
+  select shift_id into v_id from shifts where client_id = (p->>'client_id')::uuid;
+  if v_id is null then
+    insert into shifts (store_id, client_id, device_tag, opened_by, opened_at, opening_cash)
+    values (v_me.store_id, (p->>'client_id')::uuid, v_tag, v_me.user_id, private.phone_time(p->>'opened_at'),
+            private.check_money(coalesce((p->>'opening_cash')::numeric, 0), 'เงินทอนตั้งต้น'))
+    returning shift_id into v_id;
+  elsif not exists (select 1 from shifts where shift_id = v_id and store_id = v_me.store_id) then
+    raise exception 'รหัสกะไม่ถูกต้อง';
+  end if;
+  return private.shift_json(v_id);
+end $$;
+
+-- shift_cash: money in or out of the drawer.
+-- {"client_id", "shift_id", "kind": "in" | "out", "amount", "note", "at"}
+create or replace function shift_cash(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('sell');
+  v_shift shifts%rowtype;
+begin
+  select * into v_shift from shifts where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id;
+  if not found then
+    raise exception 'ไม่พบกะนี้';
+  end if;
+  if not exists (select 1 from shift_cash_moves where client_id = (p->>'client_id')::uuid) then
+    if v_shift.closed_at is not null then
+      raise exception 'กะนี้ปิดแล้ว';
+    end if;
+    if p->>'kind' is null or p->>'kind' not in ('in', 'out') then
+      raise exception 'ประเภทเงินเข้า/ออกไม่ถูกต้อง';
+    end if;
+    if coalesce((p->>'amount')::numeric, 0) <= 0 then
+      raise exception 'จำนวนเงินต้องมากกว่า 0';
+    end if;
+    insert into shift_cash_moves (store_id, shift_id, client_id, kind, amount, note, moved_at, created_by)
+    values (v_me.store_id, v_shift.shift_id, (p->>'client_id')::uuid, p->>'kind',
+            private.check_money((p->>'amount')::numeric, 'จำนวนเงิน'), private.clean(p->>'note', 200, 'หมายเหตุ'),
+            private.phone_time(p->>'at'), v_me.user_id);
+  end if;
+  return private.shift_json(v_shift.shift_id);
+end $$;
+
+-- shift_close: {"shift_id", "counted_cash", "closed_at", "note"}
+-- Returns what the drawer should hold and the difference.
+create or replace function shift_close(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('sell');
+  v_shift shifts%rowtype;
+begin
+  select * into v_shift from shifts
+  where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id for update;
+  if not found then
+    raise exception 'ไม่พบกะนี้';
+  end if;
+  if v_shift.closed_at is null then
+    update shifts set
+      closed_at = greatest(private.phone_time(p->>'closed_at'), opened_at),
+      closed_by = v_me.user_id,
+      counted_cash = private.check_money(coalesce((p->>'counted_cash')::numeric, 0), 'เงินที่นับได้'),
+      note = private.clean(p->>'note', 200, 'หมายเหตุ')
+    where shift_id = v_shift.shift_id;
+    -- Freeze what was expected at closing; later voids do not change a closed count.
+    update shifts set expected_cash = (private.shift_json(v_shift.shift_id)->>'expected_cash')::numeric
+    where shift_id = v_shift.shift_id;
+  end if;
+  return private.shift_json(v_shift.shift_id);
+end $$;
+
+-- shifts_of_day: shifts opened on one Thai day, for the owner's report.
+create or replace function shifts_of_day(p_day date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me staff := private.need('reports');
+begin
+  return coalesce((
+    select jsonb_agg(private.shift_json(sh.shift_id) order by sh.opened_at)
+    from shifts sh
+    where sh.store_id = v_me.store_id
+      and sh.opened_at >= (p_day::timestamp at time zone 'Asia/Bangkok')
+      and sh.opened_at <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
+  ), '[]'::jsonb);
 end $$;
 
 -- void_sale: cancel a sale entered by mistake and put the stock back.
@@ -880,6 +1271,9 @@ begin
     select jsonb_agg(
       jsonb_build_object(
         'sale_id', s.sale_id, 'sale_date', s.sale_date, 'payment_method', s.payment_method,
+        'receipt_no', s.receipt_no, 'cash_amount', s.cash_amount, 'transfer_amount', s.transfer_amount,
+        'cash_received', s.cash_received, 'offline', s.offline, 'check_note', s.check_note,
+        'received_at', s.received_at,
         'subtotal', s.subtotal, 'discount_amount', s.discount_amount, 'total_amount', s.total_amount,
         'cost_amount', s.cost_amount, 'status', s.status, 'voided_at', s.voided_at,
         'created_by_name', cb.display_name, 'voided_by_name', vb.display_name,
@@ -895,6 +1289,22 @@ begin
     from sales s
     left join staff cb on cb.user_id = s.created_by
     left join staff vb on vb.user_id = s.voided_by
+    where s.store_id = v_me.store_id
+      and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
+      and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
+  ), '[]'::jsonb);
+end $$;
+
+-- receipts_of_day: bills of one Thai day as receipts, for reprinting.
+-- Anyone who sells may see them; there are no cost prices in a receipt.
+create or replace function receipts_of_day(p_day date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me staff := private.need('sell');
+begin
+  return coalesce((
+    select jsonb_agg(private.receipt_json(s.sale_id) order by s.sale_date desc)
+    from sales s
     where s.store_id = v_me.store_id
       and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
@@ -930,8 +1340,8 @@ begin
     sum(s.total_amount),
     sum(s.cost_amount),
     sum(s.total_amount - s.cost_amount),
-    coalesce(sum(s.total_amount) filter (where s.payment_method = 'cash'), 0),
-    coalesce(sum(s.total_amount) filter (where s.payment_method = 'transfer'), 0)
+    coalesce(sum(s.cash_amount), 0),
+    coalesce(sum(s.transfer_amount), 0)
   from sales s
   where s.store_id = v_me.store_id
     and s.status = 'completed'
@@ -1104,6 +1514,8 @@ begin
                         'save_product', 'archive_product', 'restore_product', 'rename_category',
                         'set_product_image', 'receive_stock', 'receive_stock_batch', 'adjust_stock',
                         'remove_stock', 'list_moves', 'product_moves', 'process_checkout', 'void_sale',
+                        'checkout_sale', 'save_store_settings', 'receipts_of_day',
+                        'shift_open', 'shift_cash', 'shift_close', 'shifts_of_day',
                         'sales_of_day', 'income_summary', 'stock_report', 'product_sales')
   loop
     execute format('revoke execute on function %s from public', f);
@@ -1149,6 +1561,13 @@ begin
     grant execute on function list_moves(date, date, bigint, text[], integer) to authenticated;
     grant execute on function product_moves(bigint, integer) to authenticated;
     grant execute on function process_checkout(jsonb, text, numeric) to authenticated;
+    grant execute on function checkout_sale(jsonb) to authenticated;
+    grant execute on function save_store_settings(jsonb) to authenticated;
+    grant execute on function receipts_of_day(date) to authenticated;
+    grant execute on function shift_open(jsonb) to authenticated;
+    grant execute on function shift_cash(jsonb) to authenticated;
+    grant execute on function shift_close(jsonb) to authenticated;
+    grant execute on function shifts_of_day(date) to authenticated;
     grant execute on function void_sale(bigint) to authenticated;
     grant execute on function sales_of_day(date) to authenticated;
     grant execute on function income_summary(date, date, text) to authenticated;
