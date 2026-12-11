@@ -1,0 +1,577 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../api.dart';
+import '../format.dart';
+import '../models.dart';
+import '../ui.dart';
+
+enum _Mode { day, month, product }
+
+/// Income per day and per month, the bills of a day, and sales per product.
+class SummaryScreen extends StatefulWidget {
+  const SummaryScreen({super.key});
+  @override
+  State<SummaryScreen> createState() => _SummaryScreenState();
+}
+
+class _SummaryScreenState extends State<SummaryScreen> {
+  _Mode mode = _Mode.day;
+  String day = todayTH();
+  String month = thisMonthTH();
+  bool productByDay = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final byDay = mode == _Mode.day || (mode == _Mode.product && productByDay);
+    final today = todayTH();
+    return Column(
+      children: [
+        Container(
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: line)),
+          ),
+          child: Column(
+            children: [
+              Container(
+                decoration: const BoxDecoration(
+                  border: Border(bottom: BorderSide(color: line)),
+                ),
+                child: TextTabs<_Mode>(
+                  expand: true,
+                  fontSize: 15,
+                  items: const [(_Mode.day, 'รายวัน'), (_Mode.month, 'รายเดือน'), (_Mode.product, 'รายสินค้า')],
+                  selected: mode,
+                  onTap: (m) => setState(() => mode = m),
+                ),
+              ),
+              if (mode == _Mode.product)
+                TextTabs<bool>(
+                  items: const [(false, 'ทั้งเดือน'), (true, 'วันเดียว')],
+                  selected: productByDay,
+                  onTap: (v) => setState(() => productByDay = v),
+                ),
+              byDay
+                  ? PeriodStepper(
+                      label: day == today ? 'วันนี้ · ${dayLabel(day)}' : dayLabel(day),
+                      onPrev: () => setState(() => day = addDays(day, -1)),
+                      onNext: day.compareTo(today) >= 0 ? null : () => setState(() => day = addDays(day, 1)),
+                    )
+                  : PeriodStepper(
+                      label: monthLabel(month),
+                      onPrev: () => setState(() => month = addMonths(month, -1)),
+                      onNext: month.compareTo(thisMonthTH()) >= 0
+                          ? null
+                          : () => setState(() => month = addMonths(month, 1)),
+                    ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (mode) {
+            _Mode.day => _DayView(key: ValueKey(day), day: day),
+            _Mode.month => _MonthView(
+              key: ValueKey(month),
+              month: month,
+              onPickDay: (d) => setState(() {
+                day = d;
+                mode = _Mode.day;
+              }),
+            ),
+            _Mode.product =>
+              productByDay
+                  ? _ProductSales(key: ValueKey('d$day'), from: day, to: day)
+                  : _ProductSales(key: ValueKey('m$month'), from: '$month-01', to: monthEnd(month)),
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _Totals extends StatelessWidget {
+  final SummaryRow t;
+  const _Totals(this.t);
+  @override
+  Widget build(BuildContext context) {
+    Widget row(String l, String v, [Color? tone]) => Container(
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: line)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(l, style: const TextStyle(fontSize: 14, color: Color(0xFF475569))),
+          ),
+          Text(
+            v,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: tone, fontFeatures: tabular),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('รายได้ · ${t.bills} บิล', style: const TextStyle(fontSize: 14, color: muted)),
+              Text(
+                baht(t.revenue),
+                style: const TextStyle(
+                  fontSize: 36,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                  fontFeatures: tabular,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(),
+        row('ต้นทุน', baht(t.cost)),
+        row('กำไร', baht(t.profit), t.profit < 0 ? danger : brand),
+        row(paymentLabels['cash']!, baht(t.cash)),
+        row(paymentLabels['transfer']!, baht(t.transfer)),
+        const SizedBox(height: 18),
+      ],
+    );
+  }
+}
+
+class _DayView extends StatefulWidget {
+  final String day;
+  const _DayView({super.key, required this.day});
+  @override
+  State<_DayView> createState() => _DayViewState();
+}
+
+class _DayViewState extends State<_DayView> {
+  SummaryRow totals = const SummaryRow();
+  List<Sale>? sales;
+  int? busyId;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await Future.wait([incomeSummary(widget.day, widget.day, 'day'), salesOfDay(widget.day)]);
+      if (!mounted) return;
+      setState(() {
+        totals = SummaryRow.sum(res[0] as List<SummaryRow>);
+        sales = res[1] as List<Sale>;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => sales = []);
+      toast(context, 'โหลดไม่สำเร็จ: ${errorText(e)}', error: true);
+    }
+  }
+
+  Future<void> _cancel(Sale s) async {
+    final ok = await confirm(
+      context,
+      'ยกเลิกบิลเวลา ${timeLabel(s.date)} ยอด ${baht(s.total)}? สินค้าจะคืนเข้าสต็อก',
+      ok: 'ยกเลิกบิล',
+      destructive: true,
+    );
+    if (!ok) return;
+    setState(() => busyId = s.id);
+    try {
+      await voidSale(s.id);
+      if (mounted) toast(context, 'ยกเลิกบิลแล้ว');
+      await _load();
+    } catch (e) {
+      if (mounted) toast(context, errorText(e), error: true);
+    } finally {
+      if (mounted) setState(() => busyId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = sales;
+    return RefreshIndicator(
+      color: brand,
+      onRefresh: _load,
+      child: ListView(
+        children: [
+          _Totals(totals),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Text('รายการขาย', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          const Divider(),
+          if (s == null)
+            const LoadingRows(count: 4, height: 80)
+          else if (s.isEmpty)
+            const EmptyText('ไม่มีการขายในวันนี้')
+          else
+            for (final x in s) ...[_bill(x), const Divider()],
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _bill(Sale s) {
+    const small = TextStyle(fontSize: 14, color: Color(0xFF334155), fontFeatures: tabular);
+    return Opacity(
+      opacity: s.voided ? 0.6 : 1,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      text: '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}',
+                      children: [
+                        if (s.voided)
+                          const TextSpan(
+                            text: '  ยกเลิกแล้ว',
+                            style: TextStyle(color: danger, fontWeight: FontWeight.w700),
+                          ),
+                      ],
+                    ),
+                    style: const TextStyle(fontSize: 14, color: muted),
+                  ),
+                ),
+                Text(
+                  baht(s.total),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    fontFeatures: tabular,
+                    decoration: s.voided ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            for (final it in s.items)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${it.productName} × ${qty(it.quantity)} ${unitLabel(it.unit)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: small,
+                    ),
+                  ),
+                  Text(baht(it.subtotal), style: small),
+                ],
+              ),
+            if (s.discount > 0)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('ส่วนลด', style: small.copyWith(color: muted)),
+                  ),
+                  Text('-${baht(s.discount)}', style: small.copyWith(color: muted)),
+                ],
+              ),
+            if (!s.voided)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36)),
+                  onPressed: busyId == s.id ? null : () => _cancel(s),
+                  icon: const Icon(Icons.undo, size: 18, color: danger),
+                  label: const Text('ยกเลิกบิล', style: TextStyle(color: danger, fontSize: 14)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MonthView extends StatefulWidget {
+  final String month;
+  final ValueChanged<String> onPickDay;
+  const _MonthView({super.key, required this.month, required this.onPickDay});
+  @override
+  State<_MonthView> createState() => _MonthViewState();
+}
+
+class _MonthViewState extends State<_MonthView> {
+  List<SummaryRow>? rows;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await incomeSummary('${widget.month}-01', monthEnd(widget.month), 'day');
+      if (mounted) setState(() => (rows = r, error = null));
+    } catch (e) {
+      if (mounted) setState(() => (rows = [], error = errorText(e)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = rows;
+    final t = SummaryRow.sum(r ?? const []);
+    final max = (r ?? const <SummaryRow>[]).fold(1.0, (m, x) => x.revenue > m ? x.revenue : m);
+    return RefreshIndicator(
+      color: brand,
+      onRefresh: _load,
+      child: ListView(
+        children: [
+          if (error != null) ErrorLine('โหลดไม่สำเร็จ: $error'),
+          _Totals(t),
+          if (r != null && r.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                'เฉลี่ยต่อวันที่ขาย ${baht(t.revenue / r.length)} · กำไร ${baht(t.profit / r.length)}',
+                style: const TextStyle(fontSize: 14, color: muted),
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Text('แยกตามวัน', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          const Divider(),
+          if (r == null)
+            const LoadingRows()
+          else if (r.isEmpty)
+            const EmptyText('ไม่มีการขายในเดือนนี้')
+          else
+            for (final x in r.reversed) ...[
+              InkWell(
+                onTap: () => widget.onPickDay(x.period),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(dayLabel(x.period), style: const TextStyle(fontWeight: FontWeight.w600)),
+                          ),
+                          Text(
+                            baht(x.revenue),
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FractionallySizedBox(
+                                widthFactor: (x.revenue / max).clamp(0, 1).toDouble(),
+                                child: Container(height: 4, color: brand),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${x.bills} บิล · กำไร ${baht(x.profit)}',
+                            style: const TextStyle(fontSize: 12, color: muted, fontFeatures: tabular),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(),
+            ],
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+enum _PSort { revenue, profit, quantity }
+
+class _ProductSales extends StatefulWidget {
+  final String from, to;
+  const _ProductSales({super.key, required this.from, required this.to});
+  @override
+  State<_ProductSales> createState() => _ProductSalesState();
+}
+
+class _ProductSalesState extends State<_ProductSales> {
+  List<ProductSalesRow>? rows;
+  String? error;
+  _PSort sort = _PSort.revenue;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await productSales(widget.from, widget.to);
+      if (mounted) setState(() => (rows = r, error = null));
+    } catch (e) {
+      if (mounted) setState(() => (rows = [], error = errorText(e)));
+    }
+  }
+
+  double _key(ProductSalesRow r) => switch (sort) {
+    _PSort.revenue => r.revenue,
+    _PSort.profit => r.profit,
+    _PSort.quantity => r.quantity,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final r = rows == null ? null : ([...rows!]..sort((a, b) => _key(b).compareTo(_key(a))));
+    final revenue = (r ?? const <ProductSalesRow>[]).fold(0.0, (s, x) => s + x.revenue);
+    final profit = (r ?? const <ProductSalesRow>[]).fold(0.0, (s, x) => s + x.profit);
+    final margin = revenue > 0 ? (profit / revenue * 100).round() : 0;
+    double bar(ProductSalesRow x) => sort == _PSort.profit ? x.profit : x.revenue;
+    final max = (r ?? const <ProductSalesRow>[]).fold(1.0, (m, x) => bar(x) > m ? bar(x) : m);
+
+    return RefreshIndicator(
+      color: brand,
+      onRefresh: _load,
+      child: ListView(
+        children: [
+          if (error != null) ErrorLine('โหลดไม่สำเร็จ: $error'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('ขายได้ · ${r?.length ?? 0} สินค้า', style: const TextStyle(fontSize: 14, color: muted)),
+                Text(
+                  baht(revenue),
+                  style: const TextStyle(
+                    fontSize: 36,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    fontFeatures: tabular,
+                  ),
+                ),
+                Text.rich(
+                  TextSpan(
+                    text: 'กำไร ',
+                    children: [
+                      TextSpan(
+                        text: baht(profit),
+                        style: TextStyle(fontWeight: FontWeight.w700, color: profit < 0 ? danger : brand),
+                      ),
+                      TextSpan(text: ' ($margin%)'),
+                    ],
+                  ),
+                  style: const TextStyle(fontSize: 14, color: Color(0xFF475569), fontFeatures: tabular),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: line)),
+            ),
+            child: TextTabs<_PSort>(
+              items: const [(_PSort.revenue, 'ขายได้มาก'), (_PSort.profit, 'กำไรมาก'), (_PSort.quantity, 'จำนวนมาก')],
+              selected: sort,
+              onTap: (s) => setState(() => sort = s),
+            ),
+          ),
+          if (r == null)
+            const LoadingRows()
+          else if (r.isEmpty)
+            const EmptyText('ไม่มีการขายในช่วงนี้')
+          else
+            for (var k = 0; k < r.length; k++) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Text(
+                        '${k + 1}',
+                        style: const TextStyle(fontSize: 14, color: faint, fontFeatures: tabular),
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  r[k].name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              Text(
+                                baht(r[k].revenue),
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${qty(r[k].quantity)} ${unitLabel(r[k].unit)} · ${r[k].bills} บิล',
+                                  style: const TextStyle(fontSize: 14, color: muted),
+                                ),
+                              ),
+                              Text(
+                                'กำไร ${baht(r[k].profit)} · ${r[k].margin}%',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: r[k].profit < 0 ? danger : brand,
+                                  fontFeatures: tabular,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: (bar(r[k]) / max).clamp(0, 1).toDouble(),
+                              child: Container(height: 4, color: brand.withValues(alpha: 0.7)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(),
+            ],
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
