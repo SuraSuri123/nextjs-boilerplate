@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +15,9 @@ import 'receipt.dart';
 import 'shift_sheet.dart';
 
 const _cartKey = 'stock_cart_v1';
+
+/// How the customer pays, as the cart showed it when save was pressed.
+typedef _Pay = ({String pay, double discount, double total, double cashPart, double? got});
 const _all = 'ทั้งหมด';
 
 double _step(Product p) => p.isKg ? 0.1 : 1;
@@ -36,9 +40,20 @@ class _SellScreenState extends State<SellScreen> {
   /// product_id -> quantity, in the order they were added
   final Map<int, double> cart = {};
 
-  /// Bills saved since this screen opened: a new number gives the cart
-  /// panel (tablets) a fresh bill id, discount and cash fields.
+  /// Bills started since this screen opened: a new number gives the cart
+  /// panel (tablets) fresh discount and cash fields.
   int saved = 0;
+
+  /// The bill being put together and saved. Its id and receipt number stay
+  /// the same until it is saved or the cart is emptied, whichever cart view
+  /// (sheet or panel, before or after the screen turned) sends it, so
+  /// sending it again is saved once by the database.
+  String billId = newClientId();
+  String? receiptNo;
+
+  /// True while a bill is on its way: every cart view shows it and nothing in
+  /// the cart can change until it is done.
+  final saving = ValueNotifier<bool>(false);
 
   ProductStore get store => widget.store;
 
@@ -57,6 +72,7 @@ class _SellScreenState extends State<SellScreen> {
     Outbox.instance.removeListener(_changed);
     ShiftStore.instance.removeListener(_changed);
     search.dispose();
+    saving.dispose();
     super.dispose();
   }
 
@@ -100,7 +116,21 @@ class _SellScreenState extends State<SellScreen> {
 
   double get subtotal => lines.fold(0.0, (s, l) => s + lineTotal(l.$1.price, l.$2));
 
+  /// A new customer: new bill id and receipt number, empty cart fields.
+  void _newBill() {
+    saved++;
+    billId = newClientId();
+    receiptNo = null;
+  }
+
+  bool _busy() {
+    if (!saving.value) return false;
+    toast(context, 'กำลังบันทึกบิล รอสักครู่');
+    return true;
+  }
+
   void setQty(Product p, double v) {
+    if (_busy()) return;
     // Offline the stock on this phone may be out of date, so selling more is
     // allowed (with a warning); the database flags it for a stock count.
     final offline = !Outbox.instance.online;
@@ -109,7 +139,7 @@ class _SellScreenState extends State<SellScreen> {
       if (q <= 0) {
         cart.remove(p.id);
         // An emptied cart is a new customer: the cart panel starts over too.
-        if (cart.isEmpty) saved++;
+        if (cart.isEmpty) _newBill();
       } else {
         cart[p.id] = q;
       }
@@ -119,6 +149,7 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   void tapProduct(Product p) {
+    if (_busy()) return;
     if (p.isOut && Outbox.instance.online) {
       toast(context, '${p.name} หมดแล้ว', error: true);
       return;
@@ -138,25 +169,75 @@ class _SellScreenState extends State<SellScreen> {
   Future<void> _openCart() async {
     await openSheet<void>(
       context,
-      (_) => _CartSheet(lines: () => lines, onQty: setQty, onFailed: store.refresh, onSaved: _afterSale),
+      (_) => _CartSheet(lines: () => lines, onQty: setQty, saving: saving, onSave: _saveBill),
     );
     if (mounted) setState(() {});
   }
 
   void _clearCart() {
+    if (_busy()) return;
     setState(() {
       cart.clear();
-      saved++;
+      _newBill();
     });
     _saveCart();
   }
 
+  /// Saves straight to the database when there is internet. Without it (or
+  /// while older work is still waiting to be sent) the bill is kept on the
+  /// phone and sent later; the receipt shows it as waiting.
+  Future<void> _saveBill(_Pay f) async {
+    if (saving.value) return;
+    final ls = lines;
+    if (ls.isEmpty) return;
+    final sold = <int, double>{for (final (p, q) in ls) p.id: q};
+    saving.value = true;
+    setState(() {});
+    try {
+      receiptNo ??= await nextReceiptNo();
+      final payload = <String, dynamic>{
+        'items': [
+          for (final (p, q) in ls)
+            {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
+        ],
+        'pay': f.pay,
+        'discount': f.discount,
+        if (f.pay == 'mixed') 'transfer': round2(f.total - f.cashPart),
+        if (f.cashPart > 0 && f.got != null) 'cash_received': f.got,
+        'client_id': billId,
+        'receipt_no': receiptNo,
+        'shift_id': ?ShiftStore.instance.id,
+        'sold_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      final ob = Outbox.instance;
+      Sale sale;
+      try {
+        if (ob.pending.isNotEmpty) throw const _KeepOnPhone();
+        sale = await sendSale(payload).timeout(const Duration(seconds: 8));
+        ob.online = true;
+      } catch (e) {
+        if (Outbox.isRefusal(e)) {
+          // The cart stays as it is; fix it and save again (same bill id).
+          store.refresh();
+          if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
+          return;
+        }
+        if (e is! _KeepOnPhone) ob.online = false;
+        final offline = {...payload, 'offline': true};
+        await ob.add('sale', offline);
+        sale = localSale(offline);
+      }
+      await _afterSale(sale, sold);
+    } catch (e) {
+      if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
+    } finally {
+      saving.value = false;
+      if (mounted) setState(() {});
+    }
+  }
+
   /// The bill is saved (or kept on the phone): take what was sold out of the
-  /// cart, update stock and the shift, and show the receipt.
-  ///
-  /// Called by the cart even when it was closed or the screen turned while
-  /// saving, so a saved bill is never left in the cart to be sold twice.
-  /// [sold] is what went on the bill: products tapped meanwhile stay.
+  /// cart, start the next bill, update stock and the shift, show the receipt.
   Future<void> _afterSale(Sale sale, Map<int, double> sold) async {
     for (final e in sold.entries) {
       final left = _roundQty1000((cart[e.key] ?? 0) - e.value);
@@ -166,7 +247,7 @@ class _SellScreenState extends State<SellScreen> {
         cart[e.key] = left;
       }
     }
-    saved++;
+    _newBill();
     if (mounted) setState(() {});
     await _saveCart();
     if (sale.queued) {
@@ -176,8 +257,9 @@ class _SellScreenState extends State<SellScreen> {
     }
     await ShiftStore.instance.addSale(sale.cash, sale.transfer);
     if (!mounted) return;
-    await Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
+    // Close the cart sheet (phones) if it is open, then show the receipt.
+    final nav = Navigator.of(context)..popUntil((r) => r is! PopupRoute);
+    nav.push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
   }
 
   @override
@@ -215,9 +297,9 @@ class _SellScreenState extends State<SellScreen> {
                   panel: true,
                   lines: () => lines,
                   onQty: setQty,
-                  onFailed: store.refresh,
+                  saving: saving,
+                  onSave: _saveBill,
                   onClear: ls.isEmpty ? null : _clearCart,
-                  onSaved: _afterSale,
                 ),
               ),
             ],
@@ -561,23 +643,24 @@ class _ProductTile extends StatelessWidget {
   }
 }
 
-/// The cart, the discount, how the customer pays, then save. The saved bill
-/// and what went on it go to [onSaved]; as a sheet it then closes.
+/// The cart, the discount, how the customer pays, then save. Saving itself
+/// (and the bill's id) belongs to the selling screen: closing this sheet or
+/// turning the screen does not lose or repeat a bill.
 ///
 /// As a [panel] (tablets) it stays on screen beside the products.
 class _CartSheet extends StatefulWidget {
   final List<(Product, double)> Function() lines;
   final void Function(Product, double) onQty;
-  final VoidCallback onFailed;
+  final ValueListenable<bool> saving;
+  final void Function(_Pay) onSave;
   final bool panel;
   final VoidCallback? onClear;
-  final Future<void> Function(Sale, Map<int, double>) onSaved;
   const _CartSheet({
     super.key,
     required this.lines,
     required this.onQty,
-    required this.onFailed,
-    required this.onSaved,
+    required this.saving,
+    required this.onSave,
     this.panel = false,
     this.onClear,
   });
@@ -590,83 +673,27 @@ class _CartSheetState extends State<_CartSheet> {
   final discount = TextEditingController();
   final received = TextEditingController();
   final transfer = TextEditingController();
-  bool saving = false;
 
-  /// Kept for the whole time this sheet is open: pressing save again after a
-  /// lost connection sends the same bill, which the database saves only once.
-  final clientId = newClientId();
-  String? receiptNo;
+  @override
+  void initState() {
+    super.initState();
+    widget.saving.addListener(_changed);
+  }
 
   @override
   void dispose() {
+    widget.saving.removeListener(_changed);
     discount.dispose();
     received.dispose();
     transfer.dispose();
     super.dispose();
   }
 
-  /// Saves straight to the database when there is internet. Without it (or
-  /// while older work is still waiting to be sent) the bill is kept on the
-  /// phone and sent later; the receipt shows it as waiting.
-  Future<void> _save(double total, double cashPart, double? got) async {
-    if (saving) return;
-    // The bill is what the cart holds now; taps from here on are the next bill.
-    final lines = widget.lines();
-    setState(() => saving = true);
-    try {
-      await _send(lines, total, cashPart, got);
-    } catch (e) {
-      // Not a refusal from the database (those are handled in _send): say
-      // so and let the cashier try again with the same bill id.
-      if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
-    } finally {
-      if (mounted) setState(() => saving = false);
-    }
-  }
-
-  Future<void> _send(List<(Product, double)> lines, double total, double cashPart, double? got) async {
-    receiptNo ??= await nextReceiptNo();
-    final sold = <int, double>{for (final (p, q) in lines) p.id: q};
-    final payload = <String, dynamic>{
-      'items': [
-        for (final (p, q) in lines)
-          {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
-      ],
-      'pay': pay,
-      'discount': round2((parseNum(discount.text) ?? 0).clamp(0, double.infinity)),
-      if (pay == 'mixed') 'transfer': round2(total - cashPart),
-      if (cashPart > 0 && got != null) 'cash_received': got,
-      'client_id': clientId,
-      'receipt_no': receiptNo,
-      'shift_id': ?ShiftStore.instance.id,
-      'sold_at': DateTime.now().toUtc().toIso8601String(),
-    };
-    final ob = Outbox.instance;
-    Sale sale;
-    try {
-      if (ob.pending.isNotEmpty) throw const _KeepOnPhone();
-      sale = await sendSale(payload).timeout(const Duration(seconds: 8));
-      ob.online = true;
-    } catch (e) {
-      if (Outbox.isRefusal(e)) {
-        widget.onFailed();
-        if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
-        return;
-      }
-      if (e is! _KeepOnPhone) ob.online = false;
-      final offline = {...payload, 'offline': true};
-      await ob.add('sale', offline);
-      sale = localSale(offline);
-    }
-    // The sheet may be gone by now (closed, or the screen turned): the
-    // selling screen still takes the bill out of the cart.
-    final onSaved = widget.onSaved;
-    if (!widget.panel && mounted) Navigator.of(context).pop();
-    await onSaved(sale, sold);
-  }
+  void _changed() => setState(() {});
 
   @override
   Widget build(BuildContext context) {
+    final saving = widget.saving.value;
     final lines = widget.lines();
     final subtotal = lines.fold(0.0, (s, l) => s + lineTotal(l.$1.price, l.$2));
     final disc = round2((parseNum(discount.text) ?? 0).clamp(0, double.infinity));
@@ -713,7 +740,9 @@ class _CartSheetState extends State<_CartSheet> {
               )
             : null,
         footer: FilledButton(
-          onPressed: saving || lines.isEmpty || short || mixedBad ? null : () => _save(total, cashPart, got),
+          onPressed: saving || lines.isEmpty || short || mixedBad
+              ? null
+              : () => widget.onSave((pay: pay, discount: disc, total: total, cashPart: cashPart, got: got)),
           style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           child: Text(saving ? 'กำลังบันทึก…' : 'บันทึกการขาย ${baht(total)}'),
         ),
@@ -743,10 +772,12 @@ class _CartSheetState extends State<_CartSheet> {
                           ),
                         ),
                         IconButton(
-                          onPressed: () {
-                            widget.onQty(p, q - _step(p));
-                            setState(() {});
-                          },
+                          onPressed: saving
+                              ? null
+                              : () {
+                                  widget.onQty(p, q - _step(p));
+                                  setState(() {});
+                                },
                           icon: const Glyph('−', size: 26, color: brand),
                           tooltip: 'ลด',
                         ),
@@ -759,10 +790,12 @@ class _CartSheetState extends State<_CartSheet> {
                           ),
                         ),
                         IconButton(
-                          onPressed: () {
-                            widget.onQty(p, q + _step(p));
-                            setState(() {});
-                          },
+                          onPressed: saving
+                              ? null
+                              : () {
+                                  widget.onQty(p, q + _step(p));
+                                  setState(() {});
+                                },
                           icon: const Glyph('+', size: 26, color: brand),
                           tooltip: 'เพิ่ม',
                         ),
@@ -771,17 +804,23 @@ class _CartSheetState extends State<_CartSheet> {
                     const Divider(),
                   ],
                   const SizedBox(height: 10),
-                  Labeled('ส่วนลดทั้งบิล (บาท)', NumField(discount, hint: '0', onChanged: (_) => setState(() {}))),
+                  Labeled(
+                    'ส่วนลดทั้งบิล (บาท)',
+                    NumField(discount, hint: '0', enabled: !saving, onChanged: (_) => setState(() {})),
+                  ),
                   const SizedBox(height: 14),
                   ChoiceGrid<String>(
                     items: [for (final e in paymentLabels.entries) (e.key, e.value)],
                     columns: 3,
                     selected: pay,
-                    onTap: (v) => setState(() => pay = v),
+                    onTap: (v) => saving ? null : setState(() => pay = v),
                   ),
                   const SizedBox(height: 14),
                   if (pay == 'mixed') ...[
-                    Labeled('ส่วนที่โอน (บาท)', NumField(transfer, hint: '0', onChanged: (_) => setState(() {}))),
+                    Labeled(
+                      'ส่วนที่โอน (บาท)',
+                      NumField(transfer, hint: '0', enabled: !saving, onChanged: (_) => setState(() {})),
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       mixedBad ? 'ใส่ยอดโอนที่น้อยกว่ายอดสุทธิ' : 'ส่วนที่เป็นเงินสด ${baht(cashPart)}',
@@ -792,7 +831,13 @@ class _CartSheetState extends State<_CartSheet> {
                   if (cashPart > 0) ...[
                     Labeled(
                       'รับเงินสดมา (บาท)',
-                      NumField(received, hint: 'ไม่ใส่ก็ได้', fontSize: 20, onChanged: (_) => setState(() {})),
+                      NumField(
+                        received,
+                        hint: 'ไม่ใส่ก็ได้',
+                        fontSize: 20,
+                        enabled: !saving,
+                        onChanged: (_) => setState(() {}),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Wrap(
@@ -805,7 +850,7 @@ class _CartSheetState extends State<_CartSheet> {
                               side: BorderSide(color: got == v ? ink : line, width: got == v ? 2 : 1),
                               minimumSize: const Size(64, 44),
                             ),
-                            onPressed: () => setState(() => received.text = qty(v)),
+                            onPressed: saving ? null : () => setState(() => received.text = qty(v)),
                             child: Text(v == cashPart ? 'พอดี' : qty(v), style: const TextStyle(fontFeatures: tabular)),
                           ),
                       ],

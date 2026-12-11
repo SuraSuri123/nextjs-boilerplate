@@ -10,8 +10,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stock_app/api.dart';
 import 'package:stock_app/main.dart';
 import 'package:stock_app/models.dart';
-import 'package:stock_app/outbox.dart';
-import 'package:stock_app/screens/receipt.dart';
 import 'package:stock_app/screens/sell.dart';
 import 'package:stock_app/ui.dart';
 
@@ -109,40 +107,6 @@ void main() {
     await t.tap(find.text('น้ำ'));
     await t.pump();
     expect(find.text('บันทึกการขาย ฿10.00'), findsOneWidget);
-  });
-
-  testWidgets('tablet: products tapped while a bill saves stay for the next bill', (t) async {
-    // Something already waiting to be sent: the new bill joins the queue.
-    SharedPreferences.setMockInitialValues({
-      'outbox_v1_u1': jsonEncode({
-        'pending': [
-          OutboxItem('shift_cash', {'client_id': 'x', 'shift_id': 'y', 'kind': 'in', 'amount': 1}).toJson(),
-        ],
-        'failed': [],
-      }),
-    });
-    await Outbox.instance.open('u1');
-    addTearDown(Outbox.instance.close);
-    _screen(t, 1024, 768);
-    final store = _Store();
-    await _sell(t, store);
-
-    await t.tap(find.text('น้ำ'));
-    await t.pump();
-    await t.tap(find.text('บันทึกการขาย ฿10.00'));
-    await t.tap(find.text('โค้ก')); // the next customer, before the save finishes
-    await t.pumpAndSettle();
-
-    final sales = Outbox.instance.pending.where((e) => e.kind == 'sale').toList();
-    expect(sales, hasLength(1));
-    expect([for (final i in sales.single.payload['items'] as List) i['product_id']], [1]);
-    expect(store.products.firstWhere((p) => p.id == 1).stock, 49);
-    expect(store.products.firstWhere((p) => p.id == 2).stock, 50);
-
-    // Receipt on top; behind it the cart holds only the coke.
-    Navigator.of(t.element(find.byType(ReceiptScreen))).pop();
-    await t.pumpAndSettle();
-    expect(find.text('บันทึกการขาย ฿17.00'), findsOneWidget);
   });
 
   testWidgets('turning the phone keeps the selling screen and its cart', (t) async {

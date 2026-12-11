@@ -194,7 +194,8 @@ class SheetFrame extends StatelessWidget {
                 ?action,
                 if (!panel)
                   TextButton(
-                    onPressed: () => Navigator.pop(context),
+                    // Respects a sheet that may not close right now (saving).
+                    onPressed: () => Navigator.maybePop(context),
                     child: const Text('ปิด', style: TextStyle(color: muted)),
                   )
                 else if (action == null)
