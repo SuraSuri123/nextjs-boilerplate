@@ -83,6 +83,17 @@ if (WEB) {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (wide > 1) warnings.push(`web ${size.name} ${path}: ${wide}px wider than the screen`);
     }
+    // VAT (v8): the month's output tax, and a full tax invoice ready to print.
+    await page.goto(WEB + '/summary');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: 'พิมพ์ใบกำกับภาษี' }).first().click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${out}/web-${size.name}-tax-invoice.png` });
+    await page.getByRole('button', { name: 'ปิด' }).first().click();
+    await page.getByRole('button', { name: 'ภาษีขาย' }).click();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${out}/web-${size.name}-summary-vat.png`, fullPage: true });
     reached();
     await ctx.close();
   }

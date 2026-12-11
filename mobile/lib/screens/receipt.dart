@@ -34,6 +34,9 @@ class ReceiptView extends StatelessWidget {
     );
     final s = sale;
     final change = s.change;
+    final vat = s.vatRate != null;
+    final small = const TextStyle(fontSize: 12);
+    String plain(double v) => baht(v).replaceFirst('฿', '');
 
     return DefaultTextStyle(
       style: base,
@@ -47,13 +50,20 @@ class ReceiptView extends StatelessWidget {
           ),
           if (header.address != null) Text(header.address!, textAlign: TextAlign.center),
           if (header.phone != null) Text('โทร ${header.phone}', textAlign: TextAlign.center),
+          if (header.vatRegistered && header.taxId != null) ...[
+            Text('เลขประจำตัวผู้เสียภาษี ${header.taxId}', textAlign: TextAlign.center, style: small),
+            Text(header.branchLabel, textAlign: TextAlign.center, style: small),
+          ],
+          if (s.isTaxInvoice && s.posNo != null) Text('POS# ${s.posNo}', textAlign: TextAlign.center, style: small),
+          const SizedBox(height: 4),
+          Text(s.isTaxInvoice ? 'ใบกำกับภาษีอย่างย่อ' : 'ใบเสร็จรับเงิน', textAlign: TextAlign.center, style: bold),
           rule,
           pair('เลขที่', s.number),
           pair('วันที่', dateTimeLabel(s.date)),
           if (s.sellerName != null) pair('ผู้ขาย', s.sellerName!),
           rule,
           for (final it in s.items) ...[
-            Text(it.productName),
+            Text(vat && it.vatExempt ? '${it.productName} (ยกเว้น VAT)' : it.productName),
             pair(
               '  ${qty(it.quantity)} ${unitLabels[it.unit] ?? it.unit} × ${baht(it.unitPrice).replaceFirst('฿', '')}',
               baht(it.subtotal).replaceFirst('฿', ''),
@@ -65,11 +75,21 @@ class ReceiptView extends StatelessWidget {
             pair('ส่วนลด', '-${baht(s.discount).replaceFirst('฿', '')}'),
           ],
           pair('ยอดสุทธิ', baht(s.total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          if (vat && s.isTaxInvoice) ...[
+            if (s.exemptAmount > 0) pair('สินค้ายกเว้น VAT', plain(s.exemptAmount), style: small),
+            pair('มูลค่าก่อน VAT', plain(s.vatBase), style: small),
+            pair('VAT ${qty(s.vatRate!)}%', plain(s.vatAmount), style: small),
+          ],
+          if (vat) Text('ราคารวมภาษีมูลค่าเพิ่มแล้ว', textAlign: TextAlign.center, style: small),
           if (s.cash > 0) pair('เงินสด', baht(s.cash).replaceFirst('฿', '')),
           if (s.transfer > 0) pair('โอน/สแกน', baht(s.transfer).replaceFirst('฿', '')),
           if (s.cashReceived != null && change != null) ...[
             pair('รับเงินมา', baht(s.cashReceived!).replaceFirst('฿', '')),
             pair('เงินทอน', baht(change).replaceFirst('฿', ''), style: bold),
+          ],
+          if (s.taxInvoiceNo != null) ...[
+            rule,
+            Text('ออกใบกำกับภาษีเต็มรูปแล้ว เลขที่ ${s.taxInvoiceNo}', textAlign: TextAlign.center, style: small),
           ],
           if (s.queued) ...[rule, const Text('ยังไม่ได้ส่งเข้าระบบ (ไม่มีเน็ต)', textAlign: TextAlign.center)],
           if (s.voided) ...[rule, const Text('ยกเลิกแล้ว', textAlign: TextAlign.center, style: bold)],
@@ -237,6 +257,17 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
   }
 }
 
+/// What this phone prints for receipt [receiptNo], from the shop settings it
+/// loaded: VAT rate (null = no VAT), receipt or abbreviated tax invoice, and
+/// its machine number. Sent with the bill so the database records the same.
+Map<String, dynamic> printedTax(String? receiptNo) {
+  final h = me?.receipt;
+  final rate = h != null && h.vatRegistered ? h.vatRate : null;
+  final machine = h?.machineFor(receiptNo);
+  final abb = rate != null && h!.taxInvoice && h.taxId != null && machine != null;
+  return {'vat_rate': rate, 'doc_kind': abb ? 'abb_tax_invoice' : 'receipt', 'pos_no': abb ? machine : null};
+}
+
 /// A receipt for a bill kept on the phone, built from what will be sent.
 Sale localSale(Map<String, dynamic> p) {
   final items = (p['items'] as List).cast<Map>();
@@ -248,6 +279,23 @@ Sale localSale(Map<String, dynamic> p) {
     'mixed' => n(p['transfer']).clamp(0, total).toDouble(),
     _ => 0.0,
   };
+  // What the phone printed (sent with the bill); older queued bills lack it.
+  // Bills queued by an older app version say nothing: they printed a receipt.
+  final tax = p.containsKey('doc_kind')
+      ? p
+      : {...printedTax(p['receipt_no'] as String?), 'doc_kind': 'receipt', 'pos_no': null};
+  final rate = nOrNull(tax['vat_rate']);
+  final vat = rate != null
+      ? vatSplit(
+          subtotal: subtotal,
+          exemptSubtotal: items
+              .where((e) => e['vat_exempt'] == true)
+              .fold(0.0, (s, e) => s + lineTotal(n(e['unit_price']), n(e['quantity']))),
+          discount: discount,
+          total: total,
+          rate: rate,
+        )
+      : null;
   return Sale.fromJson({
     'sale_id': 0,
     'sale_date': p['sold_at'],
@@ -261,6 +309,9 @@ Sale localSale(Map<String, dynamic> p) {
     'cash_received': p['cash_received'],
     'created_by_name': me?.displayName,
     '_queued': true,
+    if (vat != null) ...{'vat_rate': rate, 'vat_base': vat.base, 'vat_amount': vat.vat, 'exempt_amount': vat.exempt},
+    'doc_kind': tax['doc_kind'],
+    'pos_no': tax['pos_no'],
     'sale_items': [
       for (final e in items)
         {
@@ -269,6 +320,7 @@ Sale localSale(Map<String, dynamic> p) {
           'quantity': e['quantity'],
           'unit_price': e['unit_price'],
           'subtotal': lineTotal(n(e['unit_price']), n(e['quantity'])),
+          'vat_exempt': e['vat_exempt'] == true,
         },
     ],
   });

@@ -220,7 +220,14 @@ class _SellScreenState extends State<SellScreen> {
       final payload = <String, dynamic>{
         'items': [
           for (final (p, q) in ls)
-            {'product_id': p.id, 'quantity': q, 'unit_price': p.price, 'name': p.name, 'unit': p.unit},
+            {
+              'product_id': p.id,
+              'quantity': q,
+              'unit_price': p.price,
+              'name': p.name,
+              'unit': p.unit,
+              'vat_exempt': p.vatExempt,
+            },
         ],
         'pay': f.pay,
         'discount': f.discount,
@@ -230,6 +237,7 @@ class _SellScreenState extends State<SellScreen> {
         'receipt_no': receiptNo,
         'shift_id': ?ShiftStore.instance.id,
         'sold_at': DateTime.now().toUtc().toIso8601String(),
+        ...printedTax(receiptNo),
       };
       final ob = Outbox.instance;
       Sale sale;

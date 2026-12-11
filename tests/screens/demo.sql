@@ -10,8 +10,19 @@ from (values (1, 'น้ำดื่ม 600 มล.', 3, 'cash'), (2, 'โค้
 join products p on p.name = s.name;
 grant select on demo_bills to authenticated;
 
+-- v8: the shop is VAT registered (still printing receipts); rice is VAT exempt.
+update stores set vat_registered = true, tax_id = '0105555123450' where store_id = 1;
+update products set vat_exempt = true where name = 'ข้าวหอมมะลิ';
+
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
 select shift_open('{"client_id":"aaaaaaaa-0000-4000-8000-0000000000d1","opening_cash":500,"device_tag":"DEMO"}') is not null;
 select checkout_sale(bill) is not null from demo_bills order by n;
+reset role;
+
+-- The owner makes a full tax invoice for one bill.
+select sale_id as demo_sale from sales where receipt_no = 'DEMO-000002' \gset
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select issue_tax_invoice(:demo_sale, '{"buyer_name":"บริษัท ตัวอย่าง จำกัด","buyer_address":"99 ถ.พหลโยธิน แขวงสามเสนใน เขตพญาไท กรุงเทพฯ 10400","buyer_tax_id":"0105555123450"}') is not null;
 reset role;

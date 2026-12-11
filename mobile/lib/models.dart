@@ -36,6 +36,9 @@ class Product {
   final String? imageUrl;
   final bool isActive;
 
+  /// Sold without VAT (e.g. fresh vegetables, eggs).
+  final bool vatExempt;
+
   const Product({
     required this.id,
     this.sku,
@@ -48,6 +51,7 @@ class Product {
     required this.lowAt,
     this.imageUrl,
     this.isActive = true,
+    this.vatExempt = false,
   });
 
   factory Product.fromJson(Map<String, dynamic> j) => Product(
@@ -62,6 +66,7 @@ class Product {
     lowAt: n(j['low_stock_at']),
     imageUrl: j['image_url'] as String?,
     isActive: j['is_active'] as bool? ?? true,
+    vatExempt: j['vat_exempt'] == true,
   );
 
   Map<String, dynamic> toJson() => {
@@ -76,6 +81,7 @@ class Product {
     'low_stock_at': lowAt,
     'image_url': imageUrl,
     'is_active': isActive,
+    'vat_exempt': vatExempt,
   };
 
   Product withStock(double s) => Product(
@@ -90,6 +96,7 @@ class Product {
     lowAt: lowAt,
     imageUrl: imageUrl,
     isActive: isActive,
+    vatExempt: vatExempt,
   );
 
   bool get isKg => unit == 'kg';
@@ -105,6 +112,7 @@ class SaleItem {
   final double quantity;
   final double unitPrice;
   final double subtotal;
+  final bool vatExempt;
   const SaleItem({
     this.id = 0,
     required this.productName,
@@ -112,6 +120,7 @@ class SaleItem {
     required this.quantity,
     required this.unitPrice,
     required this.subtotal,
+    this.vatExempt = false,
   });
   SaleItem.fromJson(Map<String, dynamic> j)
     : id = i(j['sale_item_id']),
@@ -119,7 +128,8 @@ class SaleItem {
       unit = j['unit'] as String? ?? 'item',
       quantity = n(j['quantity']),
       unitPrice = n(j['unit_price']),
-      subtotal = n(j['subtotal']);
+      subtotal = n(j['subtotal']),
+      vatExempt = j['vat_exempt'] == true;
 }
 
 /// One bill. Also what a receipt shows.
@@ -143,6 +153,18 @@ class Sale {
 
   /// What the owner should check, e.g. stock was short when it reached the database.
   final String? checkNote;
+
+  /// VAT split (prices include VAT): total = vatBase + vatAmount + exemptAmount.
+  /// vatRate is null when the shop was not VAT registered at the time.
+  final double? vatRate;
+  final double vatBase, vatAmount, exemptAmount;
+
+  /// receipt or abb_tax_invoice (ใบกำกับภาษีอย่างย่อ); posNo is the device's machine number.
+  final String docKind;
+  final String? posNo;
+
+  /// Number of the full tax invoice made for this bill, if any.
+  final String? taxInvoiceNo;
   Sale.fromJson(Map<String, dynamic> j)
     : id = i(j['sale_id']),
       date = j['sale_date'] as String,
@@ -158,9 +180,17 @@ class Sale {
       sellerName = j['created_by_name'] as String?,
       queued = j['_queued'] == true,
       checkNote = j['check_note'] as String?,
+      vatRate = nOrNull(j['vat_rate']),
+      vatBase = n(j['vat_base']),
+      vatAmount = n(j['vat_amount']),
+      exemptAmount = n(j['exempt_amount']),
+      docKind = j['doc_kind'] as String? ?? 'receipt',
+      posNo = j['pos_no'] as String?,
+      taxInvoiceNo = (j['tax_invoice'] as Map?)?['invoice_no'] as String?,
       items = ((j['sale_items'] as List?) ?? []).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList()
         ..sort((a, b) => a.id.compareTo(b.id));
   bool get voided => status == 'voided';
+  bool get isTaxInvoice => docKind == 'abb_tax_invoice';
 
   /// Receipt number, or the database number for bills made before v6.
   String get number => receiptNo ?? '#$id';
@@ -330,11 +360,68 @@ class ReceiptHeader {
   final String? address;
   final String? phone;
   final String? footer;
-  const ReceiptHeader({required this.name, this.address, this.phone, this.footer});
+
+  /// VAT (v8). Prices include VAT.
+  final bool vatRegistered;
+  final double vatRate;
+  final String? taxId;
+  final String branchNo;
+
+  /// Print ใบกำกับภาษีอย่างย่อ on devices that have a machine number.
+  final bool taxInvoice;
+
+  /// Machine number of each selling device, by receipt tag.
+  final Map<String, String> machines;
+
+  const ReceiptHeader({
+    required this.name,
+    this.address,
+    this.phone,
+    this.footer,
+    this.vatRegistered = false,
+    this.vatRate = 7,
+    this.taxId,
+    this.branchNo = '00000',
+    this.taxInvoice = false,
+    this.machines = const {},
+  });
   factory ReceiptHeader.fromJson(Map<String, dynamic> j, Object? storeName) => ReceiptHeader(
     name: (j['name'] ?? storeName ?? '') as String,
     address: j['address'] as String?,
     phone: j['phone'] as String?,
     footer: j['footer'] as String?,
+    vatRegistered: j['vat_registered'] == true,
+    vatRate: j['vat_rate'] == null ? 7 : n(j['vat_rate']),
+    taxId: j['tax_id'] as String?,
+    branchNo: j['branch_no'] as String? ?? '00000',
+    taxInvoice: j['tax_invoice'] == true,
+    machines: {
+      for (final e in ((j['machines'] as Map?) ?? const {}).entries)
+        if (e.value != null) e.key.toString(): e.value.toString(),
+    },
   );
+
+  /// "สำนักงานใหญ่" or "สาขาที่ 00001".
+  String get branchLabel => branchLabelOf(branchNo);
+
+  /// Machine number of the device that printed receipt [receiptNo].
+  String? machineFor(String? receiptNo) => receiptNo == null ? null : machines[receiptNo.split('-').first];
+}
+
+String branchLabelOf(String? b) => b == null || b == '00000' ? 'สำนักงานใหญ่' : 'สาขาที่ $b';
+
+/// Splits a bill's VAT the way checkout_sale does: the bill discount is
+/// shared by value between exempt and other goods; VAT is taken out of the rest.
+({double base, double vat, double exempt}) vatSplit({
+  required double subtotal,
+  required double exemptSubtotal,
+  required double discount,
+  required double total,
+  required double rate,
+}) {
+  // half away from zero, like PostgreSQL's round(); the nudge undoes float error (6.295 → 6.30)
+  double r2(num x) => (x * 100 + (x >= 0 ? 1e-6 : -1e-6)).round() / 100;
+  final exempt = subtotal > 0 ? r2(exemptSubtotal - r2(discount * exemptSubtotal / subtotal)) : 0.0;
+  final vat = r2((total - exempt) * rate / (100 + rate));
+  return (base: r2(total - exempt - vat), vat: vat, exempt: exempt);
 }

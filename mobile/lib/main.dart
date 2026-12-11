@@ -104,7 +104,7 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final store = ProductStore();
   int tab = 0;
 
@@ -118,13 +118,35 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     store.init();
-    Outbox.instance.onSent = store.refresh;
+    Outbox.instance.onSent = () {
+      store.refresh();
+      _refreshProfile();
+    };
     Outbox.instance.open(me!.userId);
     ShiftStore.instance.open(me!.userId);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  // Back at the front: pick up shop settings the owner changed meanwhile
+  // (VAT, tax invoice mode, machine numbers), which go on every bill.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshProfile();
+  }
+
+  Future<void> _refreshProfile() async {
+    final old = me;
+    try {
+      if (await loadProfile() == null) me = old; // removed from the shop: the next sign-in check handles it
+    } catch (_) {
+      me = old; // offline: keep what we have
+    }
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     Outbox.instance.close();
     ShiftStore.instance.close();
     store.dispose();

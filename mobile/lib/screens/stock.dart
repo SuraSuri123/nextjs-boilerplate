@@ -808,6 +808,7 @@ class _ProductFormState extends State<ProductForm> {
   late final lowAt = TextEditingController(text: p == null ? '5' : qty(p!.lowAt).replaceAll(',', ''));
   late final sku = TextEditingController(text: p?.sku ?? '');
   final initial = TextEditingController();
+  late bool vatExempt = p?.vatExempt ?? false;
   Uint8List? photo;
   bool busy = false;
 
@@ -837,6 +838,8 @@ class _ProductFormState extends State<ProductForm> {
         lowAt: parseNum(lowAt.text) ?? 0,
         sku: sku.text.trim().isEmpty ? null : sku.text.trim(),
         initialStock: parseNum(initial.text) ?? 0,
+        // only shops with VAT see the switch; others leave it as it is
+        vatExempt: me?.receipt.vatRegistered == true ? vatExempt : null,
       );
       if (photo != null) {
         try {
@@ -937,6 +940,18 @@ class _ProductFormState extends State<ProductForm> {
               ),
             ),
           ),
+        if (me?.receipt.vatRegistered == true) ...[
+          gap,
+          InkWell(
+            onTap: () => setState(() => vatExempt = !vatExempt),
+            child: Row(
+              children: [
+                Checkbox(value: vatExempt, onChanged: (v) => setState(() => vatExempt = v ?? false)),
+                const Expanded(child: Text('สินค้ายกเว้น VAT (เช่น ผักสด ไข่ ข้าวสาร)')),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         FilledButton(onPressed: busy ? null : submit, child: Text(busy ? 'กำลังบันทึก…' : 'บันทึก')),
       ],
