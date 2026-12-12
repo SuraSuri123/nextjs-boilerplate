@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../bills.dart';
 import '../format.dart';
 import '../models.dart';
+import '../outbox.dart';
 import '../ui.dart';
 
 enum _Kind { all, inn, sale, out, adjust }
@@ -10,7 +12,7 @@ enum _Kind { all, inn, sale, out, adjust }
 final _kinds = <_Kind, (String, List<String>?)>{
   _Kind.all: ('ทั้งหมด', null),
   _Kind.inn: ('รับเข้า', ['receive', 'create']),
-  _Kind.sale: ('ขาย', ['sale', 'void']),
+  _Kind.sale: ('ขาย', ['sale', 'void', 'refund']),
   _Kind.out: ('เอาออก', ['waste', 'use', 'lost', 'return']),
   _Kind.adjust: ('ปรับยอด', ['adjust']),
 };
@@ -26,26 +28,63 @@ class _MovesTabState extends State<MovesTab> {
   String to = todayTH();
   int days = 1;
   _Kind kind = _Kind.all;
-  List<StockMove>? moves;
+  Fetched<StockMove>? fetched;
   int _req = 0;
+  late int _waiting = Outbox.instance.pendingSales;
+  late bool _online = netOnline.value;
 
   String get from => addDays(to, 1 - days);
+
+  /// What the database (or the phone's copy) has, plus sales not sent yet.
+  List<StockMove>? get moves {
+    final f = fetched;
+    if (f == null) return null;
+    final rs = _kinds[kind]!.$2;
+    return [if (rs == null || rs.contains('sale')) ...waitingMoves(from: from, to: to), ...f.rows];
+  }
 
   @override
   void initState() {
     super.initState();
+    Outbox.instance.addListener(_outboxChanged);
+    netOnline.addListener(_netChanged);
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    Outbox.instance.removeListener(_outboxChanged);
+    netOnline.removeListener(_netChanged);
+    super.dispose();
+  }
+
+  // A bill was sent: its lines now come from the database.
+  void _outboxChanged() {
+    final w = Outbox.instance.pendingSales;
+    final sent = w < _waiting;
+    _waiting = w;
+    if (sent) {
+      _load(quiet: true);
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _netChanged() {
+    final back = netOnline.value && !_online;
+    _online = netOnline.value;
+    if (back) _load(quiet: true);
+  }
+
+  Future<void> _load({bool quiet = false}) async {
     final req = ++_req;
-    setState(() => moves = null);
+    if (!quiet) setState(() => fetched = null);
     try {
-      final m = await listMoves(from, to, reasons: _kinds[kind]!.$2);
-      if (mounted && req == _req) setState(() => moves = m);
+      final f = await listMoves(from, to, reasons: _kinds[kind]!.$2);
+      if (mounted && req == _req) setState(() => fetched = f);
     } catch (e) {
       if (!mounted || req != _req) return;
-      setState(() => moves = []);
+      setState(() => fetched = const Fetched([]));
       toast(context, 'โหลดประวัติไม่สำเร็จ: ${errorText(e)}', error: true);
     }
   }
@@ -102,9 +141,10 @@ class _MovesTabState extends State<MovesTab> {
         Expanded(
           child: RefreshIndicator(
             color: brand,
-            onRefresh: _load,
+            onRefresh: () => _load(quiet: true),
             child: ListView(
               children: [
+                if (fetched?.savedAt != null) SavedNote(fetched!.savedAt!),
                 if (m != null && m.isNotEmpty)
                   Padding(
                     padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -145,7 +185,7 @@ class _MovesTabState extends State<MovesTab> {
                     ),
                     const Divider(),
                   ],
-                  if (m.length >= 300)
+                  if (fetched!.rows.length >= 300)
                     Padding(
                       padding: EdgeInsets.all(12),
                       child: Text(

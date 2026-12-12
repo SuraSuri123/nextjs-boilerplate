@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../bills.dart';
 import '../format.dart';
+import '../layout.dart';
 import '../models.dart';
 import '../outbox.dart';
 import '../ui.dart';
@@ -198,55 +200,144 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
   }
 }
 
-/// Today's bills, newest first; tap one to see its receipt again.
-class TodayReceiptsSheet extends StatefulWidget {
-  const TodayReceiptsSheet({super.key});
+/// Opens the receipts page (today's bills first).
+Future<void> openReceipts(BuildContext context) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReceiptsScreen()));
+
+/// A day's bills, newest first; tap one to see its receipt again (and give
+/// money back). Without internet it shows the list kept on this phone plus
+/// the bills this phone sold since, marked "ยังไม่ซิงค์" until they are sent.
+/// On a wide screen the receipt opens beside the list.
+class ReceiptsScreen extends StatefulWidget {
+  const ReceiptsScreen({super.key});
   @override
-  State<TodayReceiptsSheet> createState() => _TodayReceiptsSheetState();
+  State<ReceiptsScreen> createState() => _ReceiptsScreenState();
 }
 
-class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
-  List<Sale>? sales;
+class _ReceiptsScreenState extends State<ReceiptsScreen> {
+  String day = todayTH();
+  Fetched<Sale>? fetched;
   String? error;
+  String? picked; // receipt number open beside the list
+  int _req = 0;
+  late int _waiting = Outbox.instance.pendingSales;
+  late bool _online = netOnline.value;
 
   @override
   void initState() {
     super.initState();
+    Outbox.instance.addListener(_outboxChanged);
+    netOnline.addListener(_netChanged);
     _load();
   }
 
-  Future<void> _load() async {
-    try {
-      final r = await receiptsOfDay(todayTH());
-      if (mounted) setState(() => sales = r);
-    } catch (e) {
-      if (mounted) setState(() => error = errorText(e));
+  @override
+  void dispose() {
+    Outbox.instance.removeListener(_outboxChanged);
+    netOnline.removeListener(_netChanged);
+    super.dispose();
+  }
+
+  // A bill was sent (or a new one queued): redraw, and after a send load the
+  // database's list again.
+  void _outboxChanged() {
+    final w = Outbox.instance.pendingSales;
+    final sent = w < _waiting;
+    _waiting = w;
+    if (sent) {
+      _load(quiet: true);
+    } else if (mounted) {
+      setState(() {});
     }
   }
 
-  Widget _row(BuildContext context, Sale s) {
+  void _netChanged() {
+    final back = netOnline.value && !_online;
+    _online = netOnline.value;
+    if (back) _load(quiet: true);
+  }
+
+  Future<void> _load({bool quiet = false}) async {
+    final req = ++_req;
+    if (!quiet) setState(() => fetched = null);
+    try {
+      final f = await receiptsOfDay(day);
+      if (mounted && req == _req) {
+        setState(() {
+          fetched = f;
+          error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted && req == _req) {
+        setState(() {
+          fetched = const Fetched<Sale>([]);
+          error = errorText(e);
+        });
+      }
+    }
+  }
+
+  void _go(int n) {
+    final d = addDays(day, n);
+    if (d.compareTo(todayTH()) > 0) return;
+    setState(() {
+      day = d;
+      picked = null;
+    });
+    _load();
+  }
+
+  Future<void> _refund(Sale s) async {
+    final r = await openRefund(context, s);
+    if (r != null) _load(quiet: true);
+  }
+
+  Widget _row(Sale s, {required bool wide, required bool on}) {
     return InkWell(
       onTap: () async {
+        if (wide) {
+          setState(() => picked = s.number);
+          return;
+        }
         final r = await Navigator.of(context).push(MaterialPageRoute<Sale>(builder: (_) => ReceiptScreen(sale: s)));
-        if (r != null && r.refunds.length != s.refunds.length) _load();
+        if (r != null && r.refunds.length != s.refunds.length) _load(quiet: true);
       },
       child: Container(
         decoration: BoxDecoration(
+          color: on ? brandSoft : null,
           border: Border(bottom: BorderSide(color: line)),
         ),
-        padding: EdgeInsets.symmetric(vertical: 12),
+        padding: EdgeInsets.symmetric(vertical: 12, horizontal: 16),
         child: Row(
           children: [
+            SizedBox(
+              width: 52,
+              child: Text(timeLabel(s.date), style: TextStyle(fontFeatures: tabular, color: muted)),
+            ),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(s.number, style: TextStyle(fontWeight: FontWeight.w600)),
                   Text(
-                    '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}'
-                    '${s.refundLabel != null ? ' · ${s.refundLabel}' : ''}${s.queued ? ' · ยังไม่ซิงค์' : ''}',
+                    [
+                      paymentLabels[s.payment] ?? s.payment,
+                      if (s.sellerName != null) s.sellerName!,
+                      if (s.refundLabel != null) s.refundLabel!,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: s.refundLabel != null ? danger : muted),
                   ),
+                  if (s.queued)
+                    Padding(
+                      padding: EdgeInsets.only(top: 3),
+                      child: Text(
+                        'ยังไม่ซิงค์',
+                        style: TextStyle(fontSize: 13, color: warnInk, fontWeight: FontWeight.w700),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -264,94 +355,142 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final queued = [
-      for (final e in Outbox.instance.pending.reversed)
-        if (e.kind == 'sale') localSale(e.payload),
-    ];
-    final list = sales == null ? null : [...queued, ...sales!];
-    return SheetFrame(
-      title: 'บิลวันนี้',
-      body: error != null
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [ErrorLine('โหลดบิลจากระบบไม่ได้: $error'), for (final s in queued) _row(context, s)],
-            )
-          : list == null
-          ? (queued.isEmpty ? LoadingRows() : Column(children: [for (final s in queued) _row(context, s)]))
-          : list.isEmpty
-          ? const EmptyText('วันนี้ยังไม่มีบิล')
-          : Column(children: [for (final s in list) _row(context, s)]),
+  Widget _list(List<Sale>? list, {required bool wide, String? on}) {
+    final f = fetched;
+    final queued = list?.where((s) => s.queued).length ?? 0;
+    final kept = list?.fold(0.0, (t, s) => t + s.kept) ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PeriodStepper(
+          label: day == todayTH() ? 'วันนี้ · ${dayLabel(day)}' : dayLabel(day),
+          onPrev: () => _go(-1),
+          onNext: day == todayTH() ? null : () => _go(1),
+        ),
+        if (f != null && f.savedAt != null) SavedNote(f.savedAt!),
+        if (error != null) ErrorLine('โหลดบิลจากระบบไม่ได้: $error'),
+        if (list != null && list.isNotEmpty)
+          Container(
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: line)),
+            ),
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Text(
+              '${list.length} บิล · รวม ${baht(kept)}${queued > 0 ? ' · ยังไม่ซิงค์ $queued บิล' : ''}',
+              style: TextStyle(color: muted, fontSize: 14),
+            ),
+          ),
+        Expanded(
+          child: list == null
+              ? SingleChildScrollView(child: LoadingRows())
+              : list.isEmpty
+              ? SingleChildScrollView(child: EmptyText(day == todayTH() ? 'วันนี้ยังไม่มีบิล' : 'วันนี้ไม่มีบิล'))
+              : RefreshIndicator(
+                  onRefresh: () => _load(quiet: true),
+                  child: ListView.builder(
+                    itemCount: list.length,
+                    itemBuilder: (_, k) => _row(list[k], wide: wide, on: list[k].number == on),
+                  ),
+                ),
+        ),
+      ],
     );
   }
-}
 
-/// What this phone prints for receipt [receiptNo], from the shop settings it
-/// loaded: VAT rate (null = no VAT), receipt or abbreviated tax invoice, and
-/// its machine number. Sent with the bill so the database records the same.
-Map<String, dynamic> printedTax(String? receiptNo) {
-  final h = me?.receipt;
-  final rate = h != null && h.vatRegistered ? h.vatRate : null;
-  final machine = h?.machineFor(receiptNo);
-  final abb = rate != null && h!.taxInvoice && h.taxId != null && machine != null;
-  return {'vat_rate': rate, 'doc_kind': abb ? 'abb_tax_invoice' : 'receipt', 'pos_no': abb ? machine : null};
-}
+  Widget _pane(Sale s) {
+    final canRefund = me!.canVoid && !s.queued && !s.fullyRefunded && s.taxInvoiceNo == null && s.id > 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: line)),
+          ),
+          padding: EdgeInsets.fromLTRB(16, 4, 8, 4),
+          constraints: BoxConstraints(minHeight: 48),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('ใบเสร็จ ${s.number}', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              if (canRefund)
+                OutlinedButton(
+                  onPressed: () => _refund(s),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: danger,
+                    side: BorderSide(color: danger),
+                    minimumSize: Size(0, 44),
+                  ),
+                  child: Text('คืนเงิน', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+            child: Center(
+              child: Container(
+                width: 300,
+                padding: EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.white, border: Border.all(color: line)),
+                child: ReceiptView(sale: s, header: me!.receipt),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
-/// A receipt for a bill kept on the phone, built from what will be sent.
-Sale localSale(Map<String, dynamic> p) {
-  final items = (p['items'] as List).cast<Map>();
-  final subtotal = items.fold(0.0, (s, e) => s + lineTotal(n(e['unit_price']), n(e['quantity'])));
-  final discount = n(p['discount']).clamp(0, subtotal).toDouble();
-  final total = round2(subtotal - discount);
-  final transfer = switch (p['pay']) {
-    'transfer' => total,
-    'mixed' => n(p['transfer']).clamp(0, total).toDouble(),
-    _ => 0.0,
-  };
-  // What the phone printed (sent with the bill); older queued bills lack it.
-  // Bills queued by an older app version say nothing: they printed a receipt.
-  final tax = p.containsKey('doc_kind')
-      ? p
-      : {...printedTax(p['receipt_no'] as String?), 'doc_kind': 'receipt', 'pos_no': null};
-  final rate = nOrNull(tax['vat_rate']);
-  final vat = rate != null
-      ? vatSplit(
-          subtotal: subtotal,
-          exemptSubtotal: items
-              .where((e) => e['vat_exempt'] == true)
-              .fold(0.0, (s, e) => s + lineTotal(n(e['unit_price']), n(e['quantity']))),
-          discount: discount,
-          total: total,
-          rate: rate,
-        )
-      : null;
-  return Sale.fromJson({
-    'sale_id': 0,
-    'sale_date': p['sold_at'],
-    'receipt_no': p['receipt_no'],
-    'payment_method': p['pay'],
-    'subtotal': subtotal,
-    'discount_amount': discount,
-    'total_amount': total,
-    'cash_amount': round2(total - transfer),
-    'transfer_amount': transfer,
-    'cash_received': p['cash_received'],
-    'created_by_name': me?.displayName,
-    '_queued': true,
-    if (vat != null) ...{'vat_rate': rate, 'vat_base': vat.base, 'vat_amount': vat.vat, 'exempt_amount': vat.exempt},
-    'doc_kind': tax['doc_kind'],
-    'pos_no': tax['pos_no'],
-    'sale_items': [
-      for (final e in items)
-        {
-          'product_name': e['name'],
-          'unit': e['unit'],
-          'quantity': e['quantity'],
-          'unit_price': e['unit_price'],
-          'subtotal': lineTotal(n(e['unit_price']), n(e['quantity'])),
-          'vat_exempt': e['vat_exempt'] == true,
-        },
-    ],
-  });
+  @override
+  Widget build(BuildContext context) {
+    final f = fetched;
+    final list = f == null ? null : mergeOwnBills(day, f);
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: line)),
+              ),
+              padding: EdgeInsets.fromLTRB(4, 4, 16, 4),
+              child: Row(
+                children: [
+                  IconButton(onPressed: () => Navigator.pop(context), icon: Glyph('‹', size: 30), tooltip: 'กลับ'),
+                  Expanded(
+                    child: Text('ใบเสร็จ', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (_, c) {
+                  if (c.maxWidth < splitFrom) return Readable(child: _list(list, wide: false));
+                  final sel = list == null || list.isEmpty
+                      ? null
+                      : list.firstWhere((s) => s.number == picked, orElse: () => list.first);
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(width: 400, child: _list(list, wide: true, on: sel?.number)),
+                      VerticalDivider(width: 1, color: line),
+                      Expanded(
+                        child: sel == null
+                            ? EmptyText(list == null ? '' : 'เลือกบิลทางซ้ายเพื่อดูใบเสร็จ')
+                            : ColoredBox(color: panel, child: _pane(sel)),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

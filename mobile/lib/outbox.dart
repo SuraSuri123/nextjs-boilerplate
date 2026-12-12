@@ -40,8 +40,10 @@ class Outbox extends ChangeNotifier {
   /// Refused by the database (not a connection problem). Kept to show the owner.
   final List<OutboxItem> failed = [];
 
-  /// False after a send failed for lack of internet; true after one worked.
-  bool online = true;
+  /// False after a call failed for lack of internet; true after one got an
+  /// answer (any call of the app, see netOnline).
+  bool get online => netOnline.value;
+  set online(bool v) => netOnline.value = v;
   bool sending = false;
 
   /// Bills on their way right now (not queued yet): signing out waits for them.
@@ -74,16 +76,42 @@ class Outbox extends ChangeNotifier {
     }
     notifyListeners();
     _timer?.cancel();
-    // Try again every 30 seconds while something is waiting.
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (pending.isNotEmpty) send();
-    });
+    // Every 15 seconds: send what is waiting, or (without internet) check
+    // whether it is back.
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) => check());
+    netOnline.removeListener(_netChanged);
+    netOnline.addListener(_netChanged);
     send();
+  }
+
+  // The internet is back (any call got an answer): send at once.
+  void _netChanged() {
+    notifyListeners();
+    if (online && pending.isNotEmpty) send();
+  }
+
+  bool _checking = false;
+
+  /// Sends what is waiting; with nothing waiting and no internet, makes one
+  /// small call to find out whether the internet is back.
+  Future<void> check() async {
+    if (_user == null || _checking) return;
+    if (pending.isNotEmpty) return send();
+    if (online) return;
+    _checking = true;
+    try {
+      await rpc('my_profile');
+    } catch (_) {
+      // still offline (netOnline says so)
+    } finally {
+      _checking = false;
+    }
   }
 
   void close() {
     _timer?.cancel();
     _timer = null;
+    netOnline.removeListener(_netChanged);
     _user = null;
     pending.clear();
     failed.clear();
@@ -130,7 +158,8 @@ class Outbox extends ChangeNotifier {
       while (pending.isNotEmpty) {
         final e = pending.first;
         try {
-          await _call(e);
+          final r = await _call(e);
+          if (e.kind == 'sale' && r is Map) await keepBill(r.cast<String, dynamic>());
           online = true;
           pending.removeAt(0);
           sent++;

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'api.dart';
 import 'outbox.dart';
 import 'layout.dart';
+import 'local_copies.dart';
 import 'looks.dart';
 import 'shift.dart';
 import 'screens/login.dart';
@@ -94,11 +95,18 @@ class _GateState extends State<Gate> {
     if (signedIn) {
       try {
         if (await loadProfile() == null) await signOut();
-      } catch (_) {
-        // offline: keep the session; screens show their own errors
+      } catch (e) {
+        // offline: keep the session and open with the profile kept on the
+        // phone last time; screens show their own errors
+        if (isConnectionError(e)) await savedProfile();
       }
     }
+    await _openCopies();
     if (mounted) setState(() => ready = true);
+  }
+
+  Future<void> _openCopies() async {
+    if (me != null) await LocalCopies.instance.open(me!.userId);
   }
 
   @override
@@ -111,7 +119,12 @@ class _GateState extends State<Gate> {
   Widget build(BuildContext context) {
     if (!ready) return const Scaffold(body: SizedBox());
     if (!signedIn || me == null) {
-      return LoginScreen(onSignedIn: () => setState(() {}));
+      return LoginScreen(
+        onSignedIn: () async {
+          await _openCopies();
+          if (mounted) setState(() {});
+        },
+      );
     }
     return Shell(key: ValueKey(me!.userId));
   }
@@ -150,7 +163,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   // (VAT, tax invoice mode, machine numbers), which go on every bill.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshProfile();
+    if (state == AppLifecycleState.resumed) {
+      _refreshProfile();
+      Outbox.instance.check();
+    }
   }
 
   Future<void> _refreshProfile() async {
@@ -183,13 +199,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final pages = IndexedStack(
-      key: pagesKey,
-      index: tab,
+    final pages = Column(
       children: [
-        SellScreen(store: store),
-        visited.contains(1) ? Readable(child: StockSection(store: store)) : const SizedBox(),
-        visited.contains(2) && me!.canViewReports ? Readable(child: SummaryScreen()) : const SizedBox(),
+        const OfflineBar(),
+        Expanded(
+          child: IndexedStack(
+            key: pagesKey,
+            index: tab,
+            children: [
+              SellScreen(store: store),
+              visited.contains(1) ? Readable(child: StockSection(store: store)) : const SizedBox(),
+              visited.contains(2) && me!.canViewReports ? Readable(child: SummaryScreen()) : const SizedBox(),
+            ],
+          ),
+        ),
       ],
     );
     // Tablets and phones on their side: tabs down the left, so the screen's
@@ -333,5 +356,28 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       ),
     );
     return side ? SizedBox(height: 72, width: double.infinity, child: item) : Expanded(child: item);
+  }
+}
+
+/// A band across the top while the internet is gone: selling goes on, bills
+/// stay on this phone and are sent by themselves when it is back.
+class OfflineBar extends StatelessWidget {
+  const OfflineBar({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: netOnline,
+      builder: (_, online, _) => online
+          ? const SizedBox.shrink()
+          : Container(
+              width: double.infinity,
+              color: ink,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(
+                'ไม่มีอินเทอร์เน็ต · ขายต่อได้ บิลจะส่งเข้าระบบเองเมื่อต่อเน็ต',
+                style: TextStyle(color: paper, fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ),
+    );
   }
 }

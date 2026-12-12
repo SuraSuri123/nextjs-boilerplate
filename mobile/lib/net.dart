@@ -60,6 +60,9 @@ Stream<bool> get sessionEnded => _ended.stream;
 
 bool get hasSession => _session != null;
 
+/// The account whose session is saved on this phone.
+String? get sessionUserId => _session?.userId;
+
 /// Reads the saved session. Call once before runApp.
 Future<void> initAuth() async {
   try {
@@ -142,13 +145,31 @@ Future<String?> _token() async {
   return _session?.access;
 }
 
+/// True while calls reach the server. Set by every call: false after one
+/// failed for lack of internet, true again after one got an answer.
+final netOnline = ValueNotifier<bool>(true);
+
+/// The call never got an answer: no internet, no route to the server, or it
+/// took too long. (A refusal from the server is an ApiError instead.)
+bool isConnectionError(Object e) =>
+    e is http.ClientException ||
+    e is TimeoutException ||
+    e.toString().contains('SocketException') ||
+    (e is ApiError && e.status >= 502 && e.status <= 504);
+
 Future<http.Response> _send(Future<http.Response> Function(String? token) call) async {
-  var r = await call(await _token()).timeout(_timeout);
-  if (r.statusCode == 401 && _session != null) {
-    await (_refreshing ??= _refresh().whenComplete(() => _refreshing = null));
-    r = await call(_session?.access).timeout(_timeout);
+  try {
+    var r = await call(await _token()).timeout(_timeout);
+    if (r.statusCode == 401 && _session != null) {
+      await (_refreshing ??= _refresh().whenComplete(() => _refreshing = null));
+      r = await call(_session?.access).timeout(_timeout);
+    }
+    netOnline.value = r.statusCode < 502 || r.statusCode > 504;
+    return r;
+  } catch (e) {
+    if (isConnectionError(e)) netOnline.value = false;
+    rethrow;
   }
-  return r;
 }
 
 /// Calls one SQL function in supabase/schema.sql.

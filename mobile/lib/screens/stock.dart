@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../bills.dart';
 import '../format.dart';
 import '../models.dart';
 import '../ui.dart';
@@ -699,25 +700,27 @@ class _History extends StatefulWidget {
 }
 
 class _HistoryState extends State<_History> {
-  List<StockMove>? moves;
+  Fetched<StockMove>? fetched;
 
   @override
   void initState() {
     super.initState();
     productMoves(widget.product.id)
-        .then((m) {
-          if (mounted) setState(() => moves = m);
+        .then((f) {
+          if (mounted) setState(() => fetched = f);
         })
         .catchError((Object e) {
-          if (mounted) setState(() => moves = []);
+          if (mounted) setState(() => fetched = const Fetched([]));
           widget.onError(errorText(e));
         });
   }
 
   @override
   Widget build(BuildContext context) {
-    final m = moves;
-    if (m == null) return LoadingRows(count: 4);
+    final f = fetched;
+    if (f == null) return LoadingRows(count: 4);
+    // sales not sent yet come first, marked ยังไม่ซิงค์
+    final m = [...waitingMoves(productId: widget.product.id), ...f.rows];
     if (m.isEmpty) return const EmptyText('ยังไม่มีความเคลื่อนไหว');
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: -16),
@@ -726,6 +729,7 @@ class _HistoryState extends State<_History> {
       ),
       child: Column(
         children: [
+          if (f.savedAt != null) SavedNote(f.savedAt!),
           for (final x in m) ...[MoveTile(x, unit: widget.product.unitText), const Divider()],
         ],
       ),

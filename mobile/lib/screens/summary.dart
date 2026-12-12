@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../bills.dart';
 import '../format.dart';
 import '../models.dart';
+import '../outbox.dart';
 import '../ui.dart';
 import 'refund.dart';
 
@@ -154,21 +156,35 @@ class _DayView extends StatefulWidget {
 class _DayViewState extends State<_DayView> {
   SummaryRow totals = SummaryRow();
   List<Sale>? sales;
+  DateTime? savedAt;
   int? busyId;
 
   @override
   void initState() {
     super.initState();
+    Outbox.instance.addListener(_redraw);
     _load();
+  }
+
+  @override
+  void dispose() {
+    Outbox.instance.removeListener(_redraw);
+    super.dispose();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _load() async {
     try {
       final res = await Future.wait([incomeSummary(widget.day, widget.day, 'day'), salesOfDay(widget.day)]);
       if (!mounted) return;
+      final t = res[0] as Fetched<SummaryRow>, b = res[1] as Fetched<Sale>;
       setState(() {
-        totals = SummaryRow.sum(res[0] as List<SummaryRow>);
-        sales = res[1] as List<Sale>;
+        totals = SummaryRow.sum(t.rows);
+        sales = b.rows;
+        savedAt = t.savedAt ?? b.savedAt;
       });
     } catch (e) {
       if (!mounted) return;
@@ -189,13 +205,25 @@ class _DayViewState extends State<_DayView> {
 
   @override
   Widget build(BuildContext context) {
-    final s = sales;
+    // bills sold on this phone that have not reached the database yet
+    final waiting = sales == null ? <Sale>[] : waitingBillsOf(widget.day);
+    final s = sales == null ? null : [...waiting, ...sales!];
+    final waitingTotal = waiting.fold(0.0, (t, x) => t + x.total);
     return RefreshIndicator(
       color: brand,
       onRefresh: _load,
       child: ListView(
         children: [
+          if (savedAt != null) SavedNote(savedAt!),
           _Totals(totals),
+          if (waiting.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Text(
+                'ยังไม่รวมบิลที่ยังไม่ซิงค์ ${waiting.length} บิล ${baht(waitingTotal)}',
+                style: TextStyle(color: warnInk, fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+            ),
           Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Text('รายการขาย', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -230,6 +258,11 @@ class _DayViewState extends State<_DayView> {
                       text:
                           '${s.number} · ${timeLabel(s.date)} · ${s.payment == 'mixed' ? 'สด ${baht(s.cash)} + โอน ${baht(s.transfer)}' : paymentLabels[s.payment] ?? s.payment}',
                       children: [
+                        if (s.queued)
+                          TextSpan(
+                            text: '  ยังไม่ซิงค์',
+                            style: TextStyle(color: warnInk, fontWeight: FontWeight.w700),
+                          ),
                         if (s.refundLabel != null)
                           TextSpan(
                             text: '  ${s.refundLabel}',
@@ -289,7 +322,7 @@ class _DayViewState extends State<_DayView> {
                   Text('-${baht(r.amount)}', style: small.copyWith(color: danger)),
                 ],
               ),
-            if (!s.fullyRefunded && s.taxInvoiceNo == null && me!.canVoid)
+            if (!s.queued && !s.fullyRefunded && s.taxInvoiceNo == null && me!.canVoid)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
@@ -315,6 +348,7 @@ class _MonthView extends StatefulWidget {
 
 class _MonthViewState extends State<_MonthView> {
   List<SummaryRow>? rows;
+  DateTime? savedAt;
   String? error;
 
   @override
@@ -326,7 +360,7 @@ class _MonthViewState extends State<_MonthView> {
   Future<void> _load() async {
     try {
       final r = await incomeSummary('${widget.month}-01', monthEnd(widget.month), 'day');
-      if (mounted) setState(() => (rows = r, error = null));
+      if (mounted) setState(() => (rows = r.rows, savedAt = r.savedAt, error = null));
     } catch (e) {
       if (mounted) setState(() => (rows = [], error = errorText(e)));
     }
@@ -342,6 +376,7 @@ class _MonthViewState extends State<_MonthView> {
       onRefresh: _load,
       child: ListView(
         children: [
+          if (savedAt != null) SavedNote(savedAt!),
           if (error != null) ErrorLine('โหลดไม่สำเร็จ: $error'),
           _Totals(t),
           if (r != null && r.isNotEmpty)
