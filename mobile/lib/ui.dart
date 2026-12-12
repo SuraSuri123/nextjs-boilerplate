@@ -12,6 +12,9 @@ import 'models.dart';
 class Palette {
   final Brightness brightness;
   final Color paper, panel, ink, inkSoft, line, brand, brandSoft, muted, faint, danger, warn, warnSoft, warnInk;
+
+  /// Behind white writing (buttons, badges): darker than [brand]/[danger] in the dark look.
+  final Color brandFill, dangerFill;
   const Palette({
     required this.brightness,
     required this.paper,
@@ -27,6 +30,8 @@ class Palette {
     required this.warn,
     required this.warnSoft,
     required this.warnInk,
+    required this.brandFill,
+    required this.dangerFill,
   });
 
   static const light = Palette(
@@ -44,6 +49,8 @@ class Palette {
     warn: Color(0xFFC26A00),
     warnSoft: Color(0xFFFFF7E6),
     warnInk: Color(0xFF92400E),
+    brandFill: Color(0xFF1F6B40),
+    dangerFill: Color(0xFFD12C2C),
   );
 
   static const dark = Palette(
@@ -61,6 +68,8 @@ class Palette {
     warn: Color(0xFFF0A440),
     warnSoft: Color(0xFF392C14),
     warnInk: Color(0xFFF6C870),
+    brandFill: Color(0xFF2B7A4E),
+    dangerFill: Color(0xFFB93636),
   );
 }
 
@@ -81,6 +90,8 @@ Color get danger => pal.danger;
 Color get warn => pal.warn;
 Color get warnSoft => pal.warnSoft;
 Color get warnInk => pal.warnInk;
+Color get brandFill => pal.brandFill;
+Color get dangerFill => pal.dangerFill;
 
 final tabular = [FontFeature.tabularFigures()];
 final square = RoundedRectangleBorder(borderRadius: BorderRadius.zero);
@@ -95,7 +106,7 @@ ThemeData buildTheme() {
     brightness: pal.brightness,
     colorScheme: ColorScheme(
       brightness: pal.brightness,
-      primary: brand,
+      primary: brandFill,
       onPrimary: Colors.white,
       secondary: ink,
       onSecondary: paper,
@@ -129,9 +140,9 @@ ThemeData buildTheme() {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: brand,
+        backgroundColor: brandFill,
         foregroundColor: Colors.white,
-        disabledBackgroundColor: brand.withValues(alpha: 0.35),
+        disabledBackgroundColor: brandFill.withValues(alpha: 0.35),
         disabledForegroundColor: Colors.white,
         shape: square,
         minimumSize: Size(0, 50),

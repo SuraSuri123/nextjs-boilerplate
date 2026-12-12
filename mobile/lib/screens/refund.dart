@@ -205,8 +205,8 @@ class _RefundSheetState extends State<RefundSheet> {
       title: 'คืนเงิน ${s.number}',
       footer: FilledButton(
         style: FilledButton.styleFrom(
-          backgroundColor: danger,
-          disabledBackgroundColor: danger.withValues(alpha: 0.35),
+          backgroundColor: dangerFill,
+          disabledBackgroundColor: dangerFill.withValues(alpha: 0.35),
         ),
         onPressed: busy || !any ? null : save,
         child: Text(

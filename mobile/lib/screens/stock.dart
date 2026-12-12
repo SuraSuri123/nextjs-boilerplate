@@ -626,8 +626,8 @@ class _ProductSheetState extends State<ProductSheet> {
           SizedBox(height: 12),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: danger,
-              disabledBackgroundColor: danger.withValues(alpha: 0.35),
+              backgroundColor: dangerFill,
+              disabledBackgroundColor: dangerFill.withValues(alpha: 0.35),
             ),
             onPressed: busy || !(v != null && v > 0) || tooMany
                 ? null

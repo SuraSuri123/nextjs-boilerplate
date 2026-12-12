@@ -14,7 +14,7 @@ import '../ui.dart';
 import 'receipt.dart';
 import 'shift_sheet.dart';
 
-final _cartKey = 'stock_cart_v1';
+const _cartKey = 'stock_cart_v1';
 
 /// How the customer pays, as the cart showed it when save was pressed.
 typedef _Pay = ({String pay, double discount, double total, double cashPart, double? got});
@@ -449,7 +449,7 @@ class _SellScreenState extends State<SellScreen> {
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Material(
-        color: brand,
+        color: brandFill,
         child: InkWell(
           onTap: _openCart,
           child: Padding(
@@ -529,7 +529,7 @@ extension on _SellScreenState {
             ),
           ),
         Padding(
-          padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
           child: Row(
             children: [
               Expanded(
@@ -558,7 +558,7 @@ extension on _SellScreenState {
 Widget _topButton(String label, VoidCallback? onTap, {bool strong = false}) => OutlinedButton(
   onPressed: onTap,
   style: OutlinedButton.styleFrom(
-    minimumSize: const Size(0, 42),
+    minimumSize: const Size(0, 48),
     padding: const EdgeInsets.symmetric(horizontal: 8),
     foregroundColor: brand,
     side: BorderSide(color: strong ? brand : line, width: strong ? 2 : 1),
@@ -622,7 +622,7 @@ class _ProductTile extends StatelessWidget {
                         top: 0,
                         right: 0,
                         child: Container(
-                          color: brand,
+                          color: brandFill,
                           constraints: const BoxConstraints(minWidth: 28),
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           child: Text(
@@ -642,7 +642,7 @@ class _ProductTile extends StatelessWidget {
                         left: 0,
                         bottom: 0,
                         child: Container(
-                          color: danger,
+                          color: dangerFill,
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                           child: const Text(
                             'หมด',
