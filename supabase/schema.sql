@@ -434,6 +434,7 @@ create table if not exists branches (
 );
 create unique index if not exists branches_one_main on branches (store_id) where is_main;
 create unique index if not exists branches_store_name_key on branches (store_id, lower(trim(name)));
+create unique index if not exists branches_taxpayer_key on branches (store_id, tax_id, branch_no) where tax_id is not null;
 alter table branches enable row level security;
 
 -- The main branch takes over the shop's receipt and tax settings.
@@ -472,6 +473,16 @@ insert into branch_stock (branch_id, product_id, store_id, price, cost_price, st
 select b.branch_id, p.product_id, p.store_id, p.price, p.cost_price, p.stock_quantity, p.low_stock_at
 from products p join branches b on b.store_id = p.store_id and b.is_main
 on conflict (branch_id, product_id) do nothing;
+-- Every product at every branch (a repair; normally nothing is missing):
+-- the main branch's price, cost and switch, no stock.
+insert into branch_stock (branch_id, product_id, store_id, price, cost_price, stock_quantity, low_stock_at, is_sold)
+select b.branch_id, p.product_id, p.store_id, coalesce(m.price, p.price), coalesce(m.cost_price, p.cost_price), 0,
+       coalesce(m.low_stock_at, p.low_stock_at), coalesce(m.is_sold, true)
+from products p
+join branches b on b.store_id = p.store_id
+left join branches mb on mb.store_id = p.store_id and mb.is_main
+left join branch_stock m on m.branch_id = mb.branch_id and m.product_id = p.product_id
+on conflict (branch_id, product_id) do nothing;
 
 -- From v10 products.price, cost_price, stock_quantity and low_stock_at are
 -- only what the product was added with; the live values are in branch_stock.
@@ -483,6 +494,8 @@ comment on column products.price is 'v10: starting price; per branch in branch_s
 create or replace function private.product_to_branches() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  -- one at a time with save_branch, so a branch made meanwhile is not missed
+  perform pg_advisory_xact_lock(hashtext('branches'), new.store_id::int);
   insert into branch_stock (branch_id, product_id, store_id, price, cost_price, stock_quantity, low_stock_at)
   select b.branch_id, new.product_id, new.store_id, new.price, new.cost_price,
          case when b.is_main then new.stock_quantity else 0 end, new.low_stock_at
@@ -530,11 +543,13 @@ language plpgsql security definer set search_path = public as $$
 begin
   if new.branch_id is null then
     select branch_id into new.branch_id from branches where store_id = new.store_id and is_main;
+  elsif not exists (select 1 from branches where branch_id = new.branch_id and store_id = new.store_id) then
+    raise exception 'ไม่พบสาขานี้';
   end if;
   return new;
 end $$;
 drop trigger if exists staff_default_branch on staff;
-create trigger staff_default_branch before insert on staff
+create trigger staff_default_branch before insert or update of branch_id on staff
   for each row execute function private.staff_default_branch();
 
 -- Full tax invoices are numbered per branch (each may be its own taxpayer).
@@ -911,6 +926,13 @@ begin
   ) then
     raise exception 'ไม่พบสาขานี้';
   end if;
+  -- the drawer and the bills of an open shift stay with its branch
+  if v_branch is not null and exists (
+    select 1 from shifts h join staff s on s.user_id = h.opened_by
+    where h.opened_by = p_user_id and h.closed_at is null and h.branch_id <> v_branch and s.store_id = v_me.store_id
+  ) then
+    raise exception 'พนักงานคนนี้ยังเปิดกะอยู่ ให้ปิดกะในแอพก่อนแล้วค่อยย้ายสาขา';
+  end if;
   update staff set
     branch_id         = coalesce(v_branch, branch_id),
     display_name      = coalesce(private.clean(p_display_name, 60, 'ชื่อ'), display_name),
@@ -982,6 +1004,14 @@ begin
   if v.tax_invoice and not v.vat_registered then
     raise exception 'ต้องเปิด "ร้านจด VAT" ก่อนพิมพ์ใบกำกับภาษีอย่างย่อ';
   end if;
+  -- One taxpayer numbers its full tax invoices per branch number: two
+  -- branches with the same tax ID need different branch numbers.
+  if v.tax_id is not null and exists (
+    select 1 from branches o
+    where o.store_id = v.store_id and o.branch_id <> v.branch_id and o.tax_id = v.tax_id and o.branch_no = v.branch_no
+  ) then
+    raise exception 'เลขประจำตัวผู้เสียภาษีนี้ใช้เลขสาขา % ที่สาขาอื่นแล้ว ใส่เลขสาขาของกรมสรรพากรให้ต่างกัน', v.branch_no;
+  end if;
   update branches set
     tax_id = v.tax_id, branch_no = v.branch_no, vat_rate = v.vat_rate,
     vat_registered = v.vat_registered, tax_invoice = v.tax_invoice
@@ -1040,6 +1070,7 @@ declare
   v_name   text := private.clean(p->>'name', 60, 'ชื่อสาขา');
   v_active boolean;
   v_main   boolean;
+  v_con    text;
 begin
   if jsonb_typeof(p) is distinct from 'object' then
     raise exception 'ข้อมูลสาขาไม่ถูกต้อง';
@@ -1053,6 +1084,8 @@ begin
     if v_name is null then
       raise exception 'กรุณาใส่ชื่อสาขา';
     end if;
+    -- one at a time with new products (private.product_to_branches)
+    perform pg_advisory_xact_lock(hashtext('branches'), v_me.store_id::int);
     insert into branches (store_id, name, is_active)
     values (v_me.store_id, v_name, coalesce(v_active, true))
     returning branch_id into v_id;
@@ -1078,7 +1111,11 @@ begin
   return v_id;
 exception
   when unique_violation then
-    raise exception 'มีสาขาชื่อ % แล้ว', v_name;
+    get stacked diagnostics v_con = constraint_name;
+    if v_con = 'branches_store_name_key' then
+      raise exception 'มีสาขาชื่อ % แล้ว', v_name;
+    end if;
+    raise;
 end $$;
 
 -- register_device: a phone says "I sell here" so the owner can give it a
@@ -2248,21 +2285,25 @@ begin
   end if;
   if p->>'shift_id' is not null then
     begin
+      -- the phone's drawer: at the caller's branch (cash given back there),
+      -- or at the bill's branch
       select shift_id into v_shift from shifts
-      where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id and branch_id = v_sale.branch_id
-        and closed_at is null;
+      where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id
+        and branch_id in (v_me.branch_id, v_sale.branch_id) and closed_at is null;
     exception when others then
       v_shift := null;
     end;
   end if;
   -- Cash comes out of a drawer: without a shift from the phone (the website,
   -- or a phone whose shift has not reached the database), use the caller's
-  -- own open shift, else the branch's only open shift (v10: at the bill's branch).
+  -- own open shift, else the only open shift of the caller's branch when the
+  -- bill was sold there (v10: never another branch's drawer for the caller).
   if v_shift is null and v_pay = 'cash' then
     select shift_id into v_shift from shifts
-    where branch_id = v_sale.branch_id and closed_at is null and opened_by = v_me.user_id
+    where store_id = v_me.store_id and closed_at is null and opened_by = v_me.user_id
     order by opened_at desc limit 1;
-    if v_shift is null and (select count(*) from shifts where branch_id = v_sale.branch_id and closed_at is null) = 1 then
+    if v_shift is null and v_me.branch_id = v_sale.branch_id
+       and (select count(*) from shifts where branch_id = v_sale.branch_id and closed_at is null) = 1 then
       select shift_id into v_shift from shifts where branch_id = v_sale.branch_id and closed_at is null;
     end if;
   end if;
@@ -2760,10 +2801,13 @@ begin
     where sm.store_id = v_me.store_id and (v_br is null or sm.branch_id = v_br) and sm.created_at >= b.t0
     group by sm.product_id
   ),
-  -- stock now, and the cost (an average when every branch is counted)
+  -- stock now, and the cost (averaged by stock when every branch is counted)
   q as (
     select bs.product_id, sum(bs.stock_quantity) as stock_quantity,
-           round(avg(bs.cost_price), 2) as cost_price
+           -- weighted by stock (what the goods on hand cost), plain average when none is left
+           round(coalesce(sum(bs.stock_quantity * bs.cost_price) filter (where bs.stock_quantity > 0)
+                          / nullif(sum(bs.stock_quantity) filter (where bs.stock_quantity > 0), 0),
+                          avg(bs.cost_price)), 2) as cost_price
     from branch_stock bs
     where bs.store_id = v_me.store_id and (v_br is null or bs.branch_id = v_br)
     group by bs.product_id

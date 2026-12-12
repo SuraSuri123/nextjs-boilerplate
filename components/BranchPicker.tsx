@@ -23,7 +23,10 @@ export default function BranchPicker({ kind, className = '' }: { kind: 'stock' |
         const open = all.filter((b) => b.is_active);
         setList(open);
         // a branch closed since it was picked: back to the main branch
-        if (chosen && !open.some((b) => b.branch_id === chosen)) setBranch(kind, null);
+        // or "every branch" once only one is left
+        if (chosen === 0 ? open.length < 2 : chosen && !open.some((b) => b.branch_id === chosen)) {
+          setBranch(kind, null);
+        }
       })
       .catch(() => live && setList([]));
     return () => {

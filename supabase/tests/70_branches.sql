@@ -151,6 +151,70 @@ select tests.eq((select closing from stock_report(current_date - 1, current_date
 select tests.eq((select sum(quantity) from product_sales(current_date - 1, current_date + 1, :b2) where product_id = :water), 2.000,
   'product sales of a branch (3 sold, 1 refunded)');
 
+-- Branch staff cannot ask for the main branch in any read.
+:as_nok
+select tests.throws(format('select sales_of_day(current_date, %s)', :main), '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%',
+  'branch staff cannot see the main branch''s bills');
+select tests.throws(format('select receipts_of_day(current_date, %s)', :main), '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%',
+  'branch staff cannot see the main branch''s receipts');
+select tests.throws(format('select shifts_of_day(current_date, %s)', :main), '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%',
+  'branch staff cannot see the main branch''s shifts');
+select tests.throws(format('select count(*) from stock_report(current_date, current_date, %s)', :main),
+  '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%', 'branch staff cannot see the main branch''s stock report');
+select tests.throws(format('select count(*) from stock_report(current_date, current_date, 0)'),
+  '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%', 'branch staff cannot see the stock of all branches');
+select tests.throws(format('select product_moves(%s, 50, %s)', :water, :main), '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%',
+  'branch staff cannot see a product''s history at the main branch');
+select tests.throws(format('select count(*) from product_sales(current_date, current_date, %s)', :main),
+  '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%', 'branch staff cannot see the main branch''s product sales');
+
+-- Main-branch staff with the reports switch compare branches too.
+:as_db
+select can_view_reports as staff_reports from staff where user_id = '00000000-0000-0000-0000-00000000000b' \gset
+update staff set can_view_reports = true where user_id = '00000000-0000-0000-0000-00000000000b';
+:as_staff
+select tests.eq(jsonb_array_length(branch_summary(current_date - 1, current_date + 1)), 2,
+  'main-branch staff with reports compare the branches');
+:as_db
+update staff set can_view_reports = :'staff_reports' where user_id = '00000000-0000-0000-0000-00000000000b';
+
+-- Stock value of all branches together: cost weighted by what each holds.
+:as_db
+select round(sum(stock_quantity * cost_price) / sum(stock_quantity), 2) as water_cost
+from branch_stock where product_id = :water and stock_quantity > 0 \gset
+:as_owner
+select tests.eq((select cost_price from stock_report(current_date - 1, current_date + 1, 0) where product_id = :water),
+  :water_cost, 'the cost of all branches'' stock is weighted by quantity');
+
+-- Cash given back comes out of the right drawer.
+:as_nok
+select (checkout_sale(jsonb_build_object('items', jsonb_build_array(jsonb_build_object('product_id', :water, 'quantity', 2)),
+  'pay', 'cash', 'receipt_no', 'NK1-000003'))->>'sale_id')::bigint as nok_cash \gset
+:as_db
+select sale_item_id as nok_cash_line from sale_items where sale_id = :nok_cash \gset
+:as_nok
+select tests.lives(format($q$select refund_sale('{"sale_id": %s, "items": [{"sale_item_id": %s, "quantity": 1}]}')$q$,
+  :nok_cash, :nok_cash_line), 'branch staff refund in cash');
+:as_owner
+select tests.lives(format($q$select refund_sale('{"sale_id": %s}')$q$, :nok_cash), 'the owner refunds a branch bill');
+:as_db
+select tests.eq((select h.client_id::text from refunds r join shifts h on h.shift_id = r.shift_id
+                 where r.sale_id = :nok_cash order by r.refund_id limit 1),
+  'b0000000-0000-0000-0000-0000000000a1', 'a cashier''s cash refund comes out of their own drawer');
+select tests.eq((select count(*)::int from refunds r join shifts h on h.shift_id = r.shift_id
+                 where r.sale_id = :nok_cash and r.created_by = '00000000-0000-0000-0000-00000000000a'
+                   and h.branch_id <> :main), 0,
+  'the owner''s refund of a branch bill never comes out of that branch''s drawer');
+
+-- Two branches of one taxpayer need different branch numbers.
+:as_owner
+select tests.throws($q$select save_branch('{"name":"สาขาสาม","vat_registered":true,"tax_id":"3109900123453"}')$q$,
+  '%ใช้เลขสาขา 00000 ที่สาขาอื่นแล้ว%', 'a second branch of the same taxpayer needs its own branch number');
+
+-- Nobody moves branch with a shift open.
+select tests.throws(format($q$select staff_update('00000000-0000-0000-0000-00000000000d', null, '{"branch_id": %s}')$q$, :main),
+  '%ยังเปิดกะอยู่%', 'staff with an open shift cannot be moved to another branch');
+
 -- Another shop cannot reach our branch.
 :as_other
 select tests.throws(format('select count(*) from list_products(true, %s)', :b2), '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%',

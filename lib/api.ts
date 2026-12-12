@@ -190,7 +190,13 @@ async function adminUsers<T>(body: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
-export function createStaff(input: { username: string; display_name: string; pin: string; perms: StaffPerms }) {
+export function createStaff(input: {
+  username: string;
+  display_name: string;
+  pin: string;
+  perms: StaffPerms;
+  branch_id?: number;
+}) {
   return adminUsers<{ user_id: string }>({ action: 'create', ...input });
 }
 

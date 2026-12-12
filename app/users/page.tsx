@@ -551,7 +551,10 @@ function StaffSheet({
   const [pin, setPin] = useState('');
   const [perms, setPerms] = useState<StaffPerms>(person ? pick(person) : DEFAULT_PERMS);
   const main = branches.find((b) => b.is_main);
-  const [branch, setBranch] = useState<number | undefined>(person?.branch_id ?? main?.branch_id);
+  // a person at a branch that was closed since shows (and saves) the main branch
+  const [branch, setBranch] = useState<number | undefined>(
+    branches.some((b) => b.branch_id === person?.branch_id) ? person?.branch_id : main?.branch_id
+  );
   const atMain = branches.length < 2 || branch === undefined || branch === main?.branch_id;
   const [busy, setBusy] = useState(false);
 
@@ -571,14 +574,21 @@ function StaffSheet({
       if (!person) {
         if (!USERNAME.test(username)) throw new Error('ชื่อผู้ใช้: a-z 0-9 _ 3 ถึง 30 ตัว');
         if (!PIN.test(pin)) throw new Error('PIN ต้องเป็นตัวเลข 6 ถึง 12 หลัก');
-        const made = await createStaff({ username, display_name: name.trim(), pin, perms });
-        // a new account starts at the main branch; move it if another was picked
-        if (!atMain && branch !== undefined) await updateStaff(made.user_id, { perms: { branch_id: branch } });
+        if (atMain || branch === undefined) {
+          await createStaff({ username, display_name: name.trim(), pin, perms });
+        } else {
+          // Another branch: the account is made there with no extra rights,
+          // then given its rights. Should the second step fail, the person can
+          // only sell, never more.
+          const off = Object.fromEntries(Object.keys(perms).map((k) => [k, false])) as unknown as StaffPerms;
+          const made = await createStaff({ username, display_name: name.trim(), pin, perms: off, branch_id: branch });
+          await updateStaff(made.user_id, { perms: { ...perms, branch_id: branch } });
+        }
         return `เพิ่ม ${name.trim()} แล้ว`;
       }
       await updateStaff(person.user_id, {
         display_name: name.trim(),
-        perms: branch !== undefined && branches.length > 1 ? { ...perms, branch_id: branch } : perms,
+        perms: branch !== undefined && branch !== person.branch_id ? { ...perms, branch_id: branch } : perms,
       });
       if (pin) {
         if (!PIN.test(pin)) throw new Error('PIN ต้องเป็นตัวเลข 6 ถึง 12 หลัก');

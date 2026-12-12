@@ -192,7 +192,6 @@ function DayView({ day }: { day: string }) {
   const [issuing, setIssuing] = useState<Sale | null>(null);
   const [printing, setPrinting] = useState<{ sale: Sale; invoice: TaxInvoice; original: boolean } | null>(null);
   const me = useProfile();
-  const vatShop = me.receipt?.vat_registered === true;
   const owner = me.role === 'owner'; // only the owner issues and cancels tax invoices
   const toast = useToast();
   const showToast = toast.show;
@@ -357,7 +356,7 @@ function DayView({ day }: { day: string }) {
                       </>
                     ) : (
                       <>
-                        {owner && vatShop && s.vat_rate != null && (
+                        {owner && s.vat_rate != null && (
                           <button onClick={() => setIssuing(s)} className="py-2 text-sm font-semibold text-brand">
                             ออกใบกำกับภาษีเต็มรูป
                           </button>
