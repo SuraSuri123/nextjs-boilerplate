@@ -102,6 +102,9 @@ class _RefundSheetState extends State<RefundSheet> {
       error = null;
     });
     try {
+      // A shift opened offline must reach the database first, so the cash
+      // refund comes out of this phone's drawer.
+      await Outbox.instance.send();
       final r = await refundSale(
         saleId: s.id,
         items: all ? null : Map.of(pick),
@@ -110,7 +113,8 @@ class _RefundSheetState extends State<RefundSheet> {
         clientId: clientId,
         shiftId: ShiftStore.instance.id,
       );
-      if (pay == 'cash') await ShiftStore.instance.addRefund(r.refunded - s.refunded);
+      final mine = r.refunds.isEmpty ? null : r.refunds.reduce((a, b) => a.id > b.id ? a : b);
+      if (mine != null) await ShiftStore.instance.addRefund(mine.cash);
       if (mounted) Navigator.pop(context, r);
     } catch (e) {
       if (mounted) {

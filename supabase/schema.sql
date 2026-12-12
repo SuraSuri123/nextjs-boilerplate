@@ -892,7 +892,7 @@ end $$;
 -- save_product: add (p_product_id null) or edit a product.
 -- Stock is set only when adding; afterwards use receive_stock/adjust_stock.
 -- p_vat_exempt null keeps what the product had (older apps do not send it).
--- v9: p_tile {"barcode", "track_stock", "mode", "color", "shape"}; a key
+-- v9: p_extra {"barcode", "track_stock", "mode", "color", "shape"}; a key
 -- left out keeps what the product had, "barcode": "" or "color": "" clears it.
 drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric);
 drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean);
@@ -1793,6 +1793,8 @@ declare
   v_stock   numeric;
   v_lines   integer := 0;
   v_rest    numeric;
+  v_q       numeric;
+  v_last    boolean := false;
 begin
   if jsonb_typeof(p) is distinct from 'object' then
     raise exception 'ข้อมูลการคืนเงินไม่ถูกต้อง';
@@ -1837,6 +1839,17 @@ begin
       v_shift := null;
     end;
   end if;
+  -- Cash comes out of a drawer: without a shift from the phone (the website,
+  -- or a phone whose shift has not reached the database), use the caller's
+  -- own open shift, else the shop's only open shift.
+  if v_shift is null and v_pay = 'cash' then
+    select shift_id into v_shift from shifts
+    where store_id = v_me.store_id and closed_at is null and opened_by = v_me.user_id
+    order by opened_at desc limit 1;
+    if v_shift is null and (select count(*) from shifts where store_id = v_me.store_id and closed_at is null) = 1 then
+      select shift_id into v_shift from shifts where store_id = v_me.store_id and closed_at is null;
+    end if;
+  end if;
 
   if v_items is null or jsonb_typeof(v_items) = 'null' then
     -- everything not yet refunded
@@ -1865,25 +1878,25 @@ begin
     select (e->>'sale_item_id')::bigint as sale_item_id, sum((e->>'quantity')::numeric) as quantity
     from jsonb_array_elements(v_items) e group by 1 order by 1
   loop
-    perform private.check_qty(v_req.quantity);
+    v_q := round(private.check_qty(v_req.quantity), 3);
     select * into v_line from sale_items where sale_item_id = v_req.sale_item_id and sale_id = v_sale.sale_id;
     if not found then
       raise exception 'ไม่พบรายการในบิลนี้';
     end if;
-    if v_line.unit <> 'kg' and v_req.quantity <> trunc(v_req.quantity) then
+    if v_line.unit <> 'kg' and v_q <> trunc(v_q) then
       raise exception '% ต้องคืนเป็นจำนวนเต็ม', v_line.product_name;
     end if;
     v_left := v_line.quantity - coalesce((select sum(quantity) from refund_items where sale_item_id = v_line.sale_item_id), 0);
-    if v_req.quantity > v_left then
+    if v_q > v_left then
       raise exception '% คืนได้อีกไม่เกิน %', v_line.product_name, v_left;
     end if;
     v_amount := case when v_sale.subtotal > 0
-                     then round(v_line.subtotal * v_sale.total_amount / v_sale.subtotal * v_req.quantity / v_line.quantity, 2)
+                     then round(v_line.subtotal * v_sale.total_amount / v_sale.subtotal * v_q / v_line.quantity, 2)
                      else 0 end;
     insert into refund_items (store_id, refund_id, sale_item_id, product_id, quantity, amount, unit_cost)
-    values (v_me.store_id, v_refund, v_line.sale_item_id, v_line.product_id, v_req.quantity, v_amount, v_line.unit_cost);
+    values (v_me.store_id, v_refund, v_line.sale_item_id, v_line.product_id, v_q, v_amount, v_line.unit_cost);
     v_total := v_total + v_amount;
-    v_cost := v_cost + round(v_line.unit_cost * v_req.quantity, 2);
+    v_cost := v_cost + round(v_line.unit_cost * v_q, 2);
     if v_line.vat_exempt then
       v_exempt := v_exempt + v_amount;
     end if;
@@ -1892,11 +1905,11 @@ begin
     -- Stock comes back only if the sale took it out.
     if exists (select 1 from stock_movements
                where sale_id = v_sale.sale_id and product_id = v_line.product_id and reason = 'sale') then
-      update products set stock_quantity = stock_quantity + v_req.quantity, updated_at = now()
+      update products set stock_quantity = stock_quantity + v_q, updated_at = now()
       where product_id = v_line.product_id
       returning stock_quantity into v_stock;
       insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by, note)
-      values (v_me.store_id, v_line.product_id, v_req.quantity, 'refund', v_sale.sale_id, v_stock, v_line.unit_cost,
+      values (v_me.store_id, v_line.product_id, v_q, 'refund', v_sale.sale_id, v_stock, v_line.unit_cost,
               v_me.user_id, v_reason);
     end if;
   end loop;
@@ -1906,20 +1919,22 @@ begin
     select 1 from sale_items si where si.sale_id = v_sale.sale_id
       and si.quantity > coalesce((select sum(ri.quantity) from refund_items ri where ri.sale_item_id = si.sale_item_id), 0)
   ) then
-    v_rest := v_sale.total_amount - v_sale.refunded_amount;
-    if v_rest <> v_total then
-      v_exempt := v_sale.exempt_amount - coalesce((select sum(exempt_amount) from refunds
-                                                   where sale_id = v_sale.sale_id and refund_id <> v_refund), 0);
-      v_total := v_rest;
-    end if;
+    -- The last refund takes exactly what is left, VAT included, so a bill
+    -- refunded in parts leaves nothing behind in the reports.
+    v_last := true;
+    v_total := v_sale.total_amount - v_sale.refunded_amount;
+    select v_sale.exempt_amount - coalesce(sum(exempt_amount), 0), v_sale.vat_amount - coalesce(sum(vat_amount), 0)
+    into v_exempt, v_vat
+    from refunds where sale_id = v_sale.sale_id and refund_id <> v_refund;
   end if;
   if v_total > v_sale.total_amount - v_sale.refunded_amount then
     v_total := v_sale.total_amount - v_sale.refunded_amount;
   end if;
-  if v_sale.vat_rate is not null then
-    v_vat := round((v_total - v_exempt) * v_sale.vat_rate / (100 + v_sale.vat_rate), 2);
-  else
+  if v_sale.vat_rate is null then
     v_exempt := 0;
+    v_vat := 0;
+  elsif not v_last then
+    v_vat := round((v_total - v_exempt) * v_sale.vat_rate / (100 + v_sale.vat_rate), 2);
   end if;
 
   -- keep the lines adding up to the refund (rounding goes on the biggest line)
@@ -1938,6 +1953,14 @@ begin
   update sales set refunded_amount = refunded_amount + v_total where sale_id = v_sale.sale_id;
 
   return private.receipt_json(v_sale.sale_id) || jsonb_build_object('duplicate', false, 'refund_id', v_refund);
+exception
+  when unique_violation then
+    -- the same refund sent twice at once: the other one saved it
+    select * into v_old from refunds where client_id = v_client;
+    if found and v_old.store_id = v_me.store_id then
+      return private.receipt_json(v_old.sale_id) || jsonb_build_object('duplicate', true);
+    end if;
+    raise;
 end $$;
 
 -- sales_of_day: bills of one Thai day with their lines, newest first.
@@ -2029,6 +2052,9 @@ begin
   end if;
   if v_sale.status <> 'completed' then
     raise exception 'บิลนี้ถูกยกเลิกแล้ว';
+  end if;
+  if v_sale.refunded_amount > 0 then
+    raise exception 'บิลนี้คืนเงินไปแล้ว ออกใบกำกับภาษีเต็มรูปไม่ได้';
   end if;
   if v_sale.vat_rate is null then
     raise exception 'บิลนี้ขายก่อนเปิด VAT ออกใบกำกับภาษีไม่ได้';

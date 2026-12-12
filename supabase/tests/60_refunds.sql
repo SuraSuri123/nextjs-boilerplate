@@ -106,6 +106,39 @@ select refund_sale(format('{"sale_id":%s,"shift_id":"99999999-9999-4999-8999-999
 select tests.eq((private.shift_json((select shift_id from shifts where client_id = '99999999-9999-4999-8999-99999999999a'))->>'expected_cash')::numeric,
   500.00, 'cash refund taken out of the drawer');
 
+-- a cash refund without a shift id (the website) still comes out of the open drawer
+:as_staff
+select checkout_sale(format('{"items":[{"product_id":%s,"quantity":1}],"pay":"cash","receipt_no":"R9-000005","shift_id":"99999999-9999-4999-8999-99999999999a"}', :water)::jsonb)->>'sale_id' as shsale2 \gset
+:as_owner
+select refund_sale(format('{"sale_id":%s}', :shsale2)::jsonb) is not null;
+:as_db
+select tests.eq((private.shift_json((select shift_id from shifts where client_id = '99999999-9999-4999-8999-99999999999a'))->>'expected_cash')::numeric,
+  500.00, 'refund from the website comes out of the only open drawer');
+
+-- VAT: 3 x 10 at 7% has VAT 1.96; refunded one line at a time nothing is left over
+:as_db
+update stores set vat_registered = true, vat_rate = 7 where store_id = 1;
+:as_staff
+select checkout_sale(format('{"items":[{"product_id":%s,"quantity":3}],"pay":"cash","receipt_no":"R9-000006"}', :water)::jsonb)->>'sale_id' as vsale \gset
+:as_db
+select sale_item_id as vline from sale_items where sale_id = :vsale \gset
+select tests.eq((select vat_amount from sales where sale_id = :vsale), 1.96, 'VAT bill: 1.96 VAT');
+:as_owner
+select (vat_report((now() at time zone 'Asia/Bangkok')::date)->'totals'->>'vat')::numeric as vat_with \gset
+select refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"quantity":1}]}', :vsale, :vline)::jsonb) is not null;
+select tests.throws(format($q$select issue_tax_invoice(%s, '{"buyer_name":"บริษัท ก","buyer_address":"กรุงเทพ"}')$q$, :vsale),
+  '%คืนเงินไปแล้ว%', 'no full tax invoice after a refund');
+select refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"quantity":1}]}', :vsale, :vline)::jsonb) is not null;
+select refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"quantity":1}]}', :vsale, :vline)::jsonb) is not null;
+:as_db
+select tests.eq((select sum(vat_amount) from refunds where sale_id = :vsale), 1.96, 'refunds in parts give back exactly the VAT');
+select tests.eq((select sum(vat_base) from refunds where sale_id = :vsale), 28.04, 'and exactly the base');
+:as_owner
+select tests.eq((vat_report((now() at time zone 'Asia/Bangkok')::date)->'totals'->>'vat')::numeric, :vat_with - 1.96,
+  'refunded bill leaves the VAT report');
+:as_db
+update stores set vat_registered = false where store_id = 1;
+
 -- another shop cannot refund our bill
 :as_other
 select tests.throws(format($q$select refund_sale('{"sale_id":%s}')$q$, :shsale), '%ไม่พบรายการขาย%', 'another shop cannot refund our bill');

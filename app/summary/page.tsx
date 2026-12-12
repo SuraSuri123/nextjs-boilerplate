@@ -203,7 +203,7 @@ function DayView({ day }: { day: string }) {
     const left = s.total_amount - (s.refunded_amount ?? 0);
     if (
       !confirm(
-        `คืนเงินบิลเวลา ${timeLabel(s.sale_date)} ${baht(left)} เป็นเงินสด? สินค้าที่เหลือในบิลจะคืนเข้าสต็อก\n(คืนบางรายการทำได้ในแอพ)`
+        `คืนเงินบิลเวลา ${timeLabel(s.sale_date)} ${baht(left)} ${s.payment_method === 'transfer' ? 'โดยโอนคืน' : 'เป็นเงินสด'}? สินค้าที่เหลือในบิลจะคืนเข้าสต็อก\n(คืนบางรายการทำได้ในแอพ)`
       )
     )
       return;

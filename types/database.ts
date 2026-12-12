@@ -21,6 +21,12 @@ export interface Product {
   updated_at: string;
   /** Sold without VAT (v8). */
   vat_exempt?: boolean;
+  /** v9: barcode; false = sold without counting stock; sell-screen button look. */
+  barcode?: string | null;
+  track_stock?: boolean;
+  tile_mode?: 'color' | 'image';
+  tile_color?: string | null;
+  tile_shape?: string;
 }
 
 export interface SaleItem {
