@@ -132,7 +132,7 @@ class _ShiftSheetState extends State<ShiftSheet> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'นับจากบิลที่ขายในเครื่องนี้ บิลที่เจ้าของยกเลิกภายหลังจะปรับตอนปิดกะ',
+            'นับจากบิลที่ขายในเครื่องนี้ บิลที่คืนเงินจากเครื่องอื่นจะปรับตอนปิดกะ',
             style: TextStyle(fontSize: 13, color: muted),
           ),
         ],

@@ -146,7 +146,7 @@ class _SellScreenState extends State<SellScreen> {
     // Offline the stock on this phone may be out of date, so selling more is
     // allowed (with a warning); the database flags it for a stock count.
     final offline = !Outbox.instance.online;
-    final q = _roundQty(p, v).clamp(double.negativeInfinity, offline ? double.infinity : p.stock).toDouble();
+    final q = _roundQty(p, v).clamp(double.negativeInfinity, offline ? double.infinity : p.sellable).toDouble();
     setState(() {
       if (q <= 0) {
         cart.remove(p.id);
@@ -157,7 +157,7 @@ class _SellScreenState extends State<SellScreen> {
       }
     });
     _saveCart();
-    if (v > p.stock) toast(context, '${p.name} เหลือ ${qty(p.stock)} ${p.unitText}', error: true);
+    if (p.trackStock && v > p.stock) toast(context, '${p.name} เหลือ ${qty(p.stock)} ${p.unitText}', error: true);
   }
 
   void tapProduct(Product p) {
@@ -552,26 +552,6 @@ extension on _SellScreenState {
   }
 }
 
-/// Product name written in the photo square, for products without a photo
-/// (or when the photo cannot load offline).
-class _NameSquare extends StatelessWidget {
-  final String name;
-  const _NameSquare(this.name);
-  @override
-  Widget build(BuildContext context) => Container(
-    color: const Color(0xFFF4F4F1),
-    alignment: Alignment.center,
-    padding: const EdgeInsets.all(6),
-    child: Text(
-      name,
-      maxLines: 4,
-      overflow: TextOverflow.ellipsis,
-      textAlign: TextAlign.center,
-      style: const TextStyle(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600, color: ink),
-    ),
-  );
-}
-
 /// One product button: photo (or the first letters of its name), name, price.
 /// The amount already in the cart sits in the corner.
 class _ProductTile extends StatelessWidget {
@@ -609,14 +589,18 @@ class _ProductTile extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     LayoutBuilder(
-                      builder: (_, c) => p.imageUrl == null
-                          ? _NameSquare(p.name)
-                          : Image.network(
-                              p.imageUrl!,
-                              fit: BoxFit.cover,
-                              cacheWidth: (c.maxWidth * MediaQuery.of(context).devicePixelRatio).round(),
-                              errorBuilder: (_, _, _) => _NameSquare(p.name),
-                            ),
+                      builder: (_, c) {
+                        final face = TileFace(name: p.name, color: p.tileColor, shape: p.tileShape);
+                        return !p.showsImage
+                            ? face
+                            : Image.network(
+                                p.imageUrl!,
+                                fit: BoxFit.cover,
+                                cacheWidth: (c.maxWidth * MediaQuery.of(context).devicePixelRatio).round(),
+                                // offline without the photo cached: the colour face instead
+                                errorBuilder: (_, _, _) => TileFace(name: p.name),
+                              );
+                      },
                     ),
                     if (picked)
                       Positioned(
@@ -657,7 +641,7 @@ class _ProductTile extends StatelessWidget {
               const SizedBox(height: 4),
               // Without a photo the name is already written in the square.
               Expanded(
-                child: p.imageUrl == null
+                child: !p.showsImage
                     ? const SizedBox()
                     : Text(
                         p.name,
@@ -959,7 +943,7 @@ class _AmountSheetState extends State<_AmountSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '${baht(p.price)}/${p.unitText} · เหลือ ${qty(p.stock)} ${p.unitText}',
+            p.trackStock ? '${baht(p.price)}/${p.unitText} · เหลือ ${qty(p.stock)} ${p.unitText}' : '${baht(p.price)}/${p.unitText}',
             style: const TextStyle(color: muted, fontSize: 14),
           ),
           const SizedBox(height: 10),

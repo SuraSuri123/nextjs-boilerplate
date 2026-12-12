@@ -235,8 +235,13 @@ export function adjustStock(productId: number, counted: number, note: string | n
   return unwrap<number>(db().rpc('adjust_stock', { p_product_id: productId, p_counted: counted, p_note: note }));
 }
 
-export function voidSale(saleId: number): Promise<void> {
-  return unwrap(db().rpc('void_sale', { p_sale_id: saleId }));
+/** Gives back everything not yet refunded of a bill (v9); the app can refund single lines. */
+export function refundSale(saleId: number, pay: 'cash' | 'transfer', reason: string | null): Promise<unknown> {
+  return unwrap(
+    db().rpc('refund_sale', {
+      p: { sale_id: saleId, pay, reason, client_id: crypto.randomUUID() },
+    })
+  );
 }
 
 /** Sales of one Thai day (YYYY-MM-DD), newest first. */
@@ -245,6 +250,8 @@ export async function salesOfDay(day: string): Promise<Sale[]> {
   return rows.map((s) => ({
     ...num(s, ['subtotal', 'discount_amount', 'total_amount', 'cost_amount', 'vat_base', 'vat_amount', 'exempt_amount']),
     vat_rate: s.vat_rate == null ? null : Number(s.vat_rate),
+    refunded_amount: Number(s.refunded_amount ?? 0),
+    refunds: (s.refunds ?? []).map((r) => num(r, ['amount', 'cash_amount', 'transfer_amount'])),
     sale_items: s.sale_items.map((i) => num(i, ['quantity', 'unit_price', 'unit_cost', 'subtotal'])),
   }));
 }
@@ -264,7 +271,7 @@ export async function incomeSummary(from: string, to: string, group: 'day' | 'mo
   const rows = await unwrap<SummaryRow[]>(
     db().rpc('income_summary', { p_from: from, p_to: to, p_group: group })
   );
-  return rows.map((r) => num(r, ['bills', 'revenue', 'cost', 'profit', 'cash', 'transfer']));
+  return rows.map((r) => num(r, ['bills', 'revenue', 'cost', 'profit', 'cash', 'transfer', 'refunds']));
 }
 
 // ---------------------------------------------------------------------

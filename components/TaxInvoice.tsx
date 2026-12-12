@@ -89,7 +89,7 @@ export function IssueTaxInvoiceSheet({
             />
           </label>
         </div>
-        <p className="text-xs text-slate-500">ออกแล้วยกเลิกบิลนี้ไม่ได้ จนกว่าจะยกเลิกใบกำกับภาษีก่อน</p>
+        <p className="text-xs text-slate-500">ออกแล้วคืนเงินบิลนี้ไม่ได้ จนกว่าจะยกเลิกใบกำกับภาษีก่อน</p>
       </div>
     </Sheet>
   );

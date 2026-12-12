@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,7 +7,7 @@ import '../models.dart';
 import '../ui.dart';
 import 'batch.dart';
 import 'buy.dart';
-import 'image_pick.dart';
+import 'product_edit.dart';
 import 'moves.dart';
 import 'report.dart';
 
@@ -195,21 +194,10 @@ class _ProductsTabState extends State<ProductsTab> {
                           minimumSize: const Size(0, 46),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
-                        onPressed: () => openSheet(
-                          context,
-                          (_) => SheetFrame(
-                            title: 'เพิ่มสินค้า',
-                            body: ProductForm(
-                              categories: cats,
-                              defaultCategory: category ?? '',
-                              onSaved: () {
-                                Navigator.pop(context);
-                                _done('เพิ่มสินค้าแล้ว');
-                              },
-                              onError: _error,
-                            ),
-                          ),
-                        ),
+                        onPressed: () async {
+                          final m = await openProductEdit(context, categories: cats, defaultCategory: category ?? '');
+                          if (m != null) _done(m);
+                        },
                         child: const Text('เพิ่ม'),
                       ),
                   ],
@@ -335,10 +323,18 @@ class _ProductsTabState extends State<ProductsTab> {
       if (p.sku != null && p.sku!.isNotEmpty) p.sku!,
     ];
     return InkWell(
-      onTap: () => openSheet(
-        context,
-        (_) => ProductSheet(product: p, categories: store.categories, onDone: _done, onError: _error),
-      ),
+      onTap: () async {
+        // Someone who may only edit products goes straight to the edit page.
+        if (p.isActive && me!.canEditProducts && !me!.canReceive && !me!.canAdjust && !me!.canViewHistory) {
+          final m = await openProductEdit(context, product: p, categories: store.categories);
+          if (m != null) _done(m);
+          return;
+        }
+        openSheet(
+          context,
+          (_) => ProductSheet(product: p, categories: store.categories, onDone: _done, onError: _error),
+        );
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
@@ -448,14 +444,13 @@ class _RenameCategoryState extends State<_RenameCategory> {
   }
 }
 
-enum _Tab { receive, remove, count, history, edit }
+enum _Tab { receive, remove, count, history }
 
 const _tabLabels = {
   _Tab.receive: 'รับเข้า',
   _Tab.remove: 'เอาออก',
   _Tab.count: 'นับ',
   _Tab.history: 'ประวัติ',
-  _Tab.edit: 'แก้ไข',
 };
 
 /// Everything about one product: receive, remove, count, history, edit.
@@ -482,7 +477,6 @@ class _ProductSheetState extends State<ProductSheet> {
     if (p.isActive && me!.canAdjust) _Tab.remove,
     if (p.isActive && me!.canAdjust) _Tab.count,
     if (me!.canViewHistory) _Tab.history,
-    if (p.isActive && me!.canEditProducts) _Tab.edit,
   ];
   late _Tab? tab = allowed.firstOrNull;
   final amount = TextEditingController();
@@ -672,65 +666,25 @@ class _ProductSheetState extends State<ProductSheet> {
         ]);
       case _Tab.history:
         body.add(_History(product: p, onError: widget.onError));
-      case _Tab.edit:
-        body.addAll([
-          PhotoPicker(
-            url: imageUrl,
-            busy: busy,
-            onError: widget.onError,
-            onPick: (b) => run(
-              () async {
-                final u = await setProductImage(p.id, b, imageUrl);
-                if (mounted) setState(() => imageUrl = u);
-              },
-              'บันทึกรูปแล้ว',
-              close: false,
-            ),
-            onRemove: () => run(
-              () async {
-                await removeProductImage(p.id, imageUrl);
-                if (mounted) setState(() => imageUrl = null);
-              },
-              'ลบรูปแล้ว',
-              close: false,
-            ),
-          ),
-          const SizedBox(height: 14),
-          ProductForm(
-            product: p,
-            categories: widget.categories,
-            onSaved: () {
-              Navigator.pop(context);
-              widget.onDone('บันทึกแล้ว');
-            },
-            onError: widget.onError,
-          ),
-          const SizedBox(height: 6),
-          TextButton(
-            onPressed: busy
-                ? null
-                : () async {
-                    final ok = await confirm(
-                      context,
-                      'เลิกขาย "${p.name}"? ประวัติยังอยู่ครบ และนำกลับมาขายได้จากแถบ "เลิกขาย"',
-                      ok: 'เลิกขาย',
-                      destructive: true,
-                    );
-                    if (ok) run(() => archiveProduct(p.id), 'ย้ายไปเลิกขายแล้ว');
-                  },
-            child: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'เลิกขายสินค้านี้',
-                style: TextStyle(color: danger, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-        ]);
     }
 
     return SheetFrame(
       title: p.name,
+      action: p.isActive && me!.canEditProducts
+          ? TextButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final nav = Navigator.of(context);
+                      final m = await openProductEdit(context, product: p, categories: widget.categories);
+                      if (m != null) {
+                        nav.pop();
+                        widget.onDone(m);
+                      }
+                    },
+              child: const Text('แก้ไข', style: TextStyle(color: brand, fontWeight: FontWeight.w700)),
+            )
+          : null,
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body),
     );
   }
@@ -775,186 +729,6 @@ class _HistoryState extends State<_History> {
           for (final x in m) ...[MoveTile(x, unit: widget.product.unitText), const Divider()],
         ],
       ),
-    );
-  }
-}
-
-/// Add a new product or edit one.
-class ProductForm extends StatefulWidget {
-  final Product? product;
-  final List<String> categories;
-  final String defaultCategory;
-  final VoidCallback onSaved;
-  final ValueChanged<String> onError;
-  const ProductForm({
-    super.key,
-    this.product,
-    required this.categories,
-    this.defaultCategory = '',
-    required this.onSaved,
-    required this.onError,
-  });
-  @override
-  State<ProductForm> createState() => _ProductFormState();
-}
-
-class _ProductFormState extends State<ProductForm> {
-  Product? get p => widget.product;
-  late final name = TextEditingController(text: p?.name ?? '');
-  late final category = TextEditingController(text: p?.category ?? widget.defaultCategory);
-  late String unit = p?.unit ?? 'item';
-  late final price = TextEditingController(text: p == null ? '' : qty(p!.price).replaceAll(',', ''));
-  late final cost = TextEditingController(text: p == null ? '' : qty(p!.costPrice).replaceAll(',', ''));
-  late final lowAt = TextEditingController(text: p == null ? '5' : qty(p!.lowAt).replaceAll(',', ''));
-  late final sku = TextEditingController(text: p?.sku ?? '');
-  final initial = TextEditingController();
-  late bool vatExempt = p?.vatExempt ?? false;
-  Uint8List? photo;
-  bool busy = false;
-
-  @override
-  void dispose() {
-    for (final c in [name, category, price, cost, lowAt, sku, initial]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> submit() async {
-    final pr = parseNum(price.text);
-    if (name.text.trim().isEmpty || pr == null) {
-      widget.onError('ใส่ชื่อสินค้าและราคาขาย');
-      return;
-    }
-    setState(() => busy = true);
-    try {
-      final id = await saveProduct(
-        id: p?.id,
-        name: name.text.trim(),
-        category: category.text.trim(),
-        unit: unit,
-        price: pr,
-        cost: parseNum(cost.text) ?? 0,
-        lowAt: parseNum(lowAt.text) ?? 0,
-        sku: sku.text.trim().isEmpty ? null : sku.text.trim(),
-        initialStock: parseNum(initial.text) ?? 0,
-        // only shops with VAT see the switch; others leave it as it is
-        vatExempt: me?.receipt.vatRegistered == true ? vatExempt : null,
-      );
-      if (photo != null) {
-        try {
-          await setProductImage(id, photo!, null);
-        } catch (e) {
-          widget.onError('บันทึกสินค้าแล้ว แต่อัปโหลดรูปไม่สำเร็จ: ${errorText(e)}');
-        }
-      }
-      widget.onSaved();
-    } catch (e) {
-      widget.onError(errorText(e));
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pr = parseNum(price.text);
-    final c = parseNum(cost.text) ?? 0;
-    final margin = pr != null && pr > 0 ? ((pr - c) / pr * 100).round() : null;
-    const gap = SizedBox(height: 10);
-    Widget two(Widget a, Widget b) => Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: a),
-        const SizedBox(width: 8),
-        Expanded(child: b),
-      ],
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (p == null) ...[
-          PhotoPicker(
-            bytes: photo,
-            onPick: (b) => setState(() => photo = b),
-            onRemove: () => setState(() => photo = null),
-            onError: widget.onError,
-          ),
-          gap,
-        ],
-        TextField(
-          controller: name,
-          decoration: const InputDecoration(hintText: 'ชื่อสินค้า'),
-        ),
-        gap,
-        two(
-          Autocomplete<String>(
-            initialValue: category.value,
-            optionsBuilder: (v) => widget.categories.where((x) => x.contains(v.text) && x != v.text),
-            onSelected: (v) => category.text = v,
-            fieldViewBuilder: (ctx, ctl, focus, onSubmit) => TextField(
-              controller: ctl,
-              focusNode: focus,
-              onChanged: (v) => category.text = v,
-              decoration: const InputDecoration(hintText: 'หมวด เช่น เครื่องดื่ม'),
-            ),
-          ),
-          DropdownButtonFormField<String>(
-            icon: const Glyph('▾', size: 14, color: muted),
-            initialValue: unit,
-            decoration: const InputDecoration(),
-            items: [
-              for (final e in unitLabels.entries) DropdownMenuItem(value: e.key, child: Text('ขายเป็น${e.value}')),
-            ],
-            onChanged: (v) => setState(() => unit = v ?? unit),
-          ),
-        ),
-        gap,
-        two(
-          Labeled('ราคาขาย', NumField(price, onChanged: (_) => setState(() {}))),
-          Labeled('ราคาทุน', NumField(cost, onChanged: (_) => setState(() {}))),
-        ),
-        if (margin != null) ...[
-          const SizedBox(height: 6),
-          Text('กำไรต่อหน่วย ${baht(pr! - c)} ($margin%)', style: const TextStyle(fontSize: 14, color: muted)),
-        ],
-        gap,
-        if (p == null) ...[
-          two(Labeled('สต็อกตอนนี้', NumField(initial, hint: '0')), Labeled('เตือนเมื่อเหลือ', NumField(lowAt))),
-          gap,
-          Labeled(
-            'รหัส/บาร์โค้ด',
-            TextField(
-              controller: sku,
-              decoration: const InputDecoration(hintText: 'ไม่บังคับ'),
-            ),
-          ),
-        ] else
-          two(
-            Labeled('เตือนเมื่อเหลือ', NumField(lowAt)),
-            Labeled(
-              'รหัส/บาร์โค้ด',
-              TextField(
-                controller: sku,
-                decoration: const InputDecoration(hintText: 'ไม่บังคับ'),
-              ),
-            ),
-          ),
-        if (me?.receipt.vatRegistered == true) ...[
-          gap,
-          InkWell(
-            onTap: () => setState(() => vatExempt = !vatExempt),
-            child: Row(
-              children: [
-                Checkbox(value: vatExempt, onChanged: (v) => setState(() => vatExempt = v ?? false)),
-                const Expanded(child: Text('สินค้ายกเว้น VAT (เช่น ผักสด ไข่ ข้าวสาร)')),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-        FilledButton(onPressed: busy ? null : submit, child: Text(busy ? 'กำลังบันทึก…' : 'บันทึก')),
-      ],
     );
   }
 }

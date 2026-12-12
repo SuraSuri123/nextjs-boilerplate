@@ -5,6 +5,7 @@ import '../format.dart';
 import '../models.dart';
 import '../outbox.dart';
 import '../ui.dart';
+import 'refund.dart';
 
 /// A receipt laid out like a 58 mm till slip: black on white, one column.
 /// The same widget is drawn into the printer later, so it keeps to plain
@@ -92,7 +93,16 @@ class ReceiptView extends StatelessWidget {
             Text('ออกใบกำกับภาษีเต็มรูปแล้ว เลขที่ ${s.taxInvoiceNo}', textAlign: TextAlign.center, style: small),
           ],
           if (s.queued) ...[rule, const Text('ยังไม่ได้ส่งเข้าระบบ (ไม่มีเน็ต)', textAlign: TextAlign.center)],
-          if (s.voided) ...[rule, const Text('ยกเลิกแล้ว', textAlign: TextAlign.center, style: bold)],
+          if (s.voided) ...[rule, const Text('คืนเงินทั้งบิลแล้ว', textAlign: TextAlign.center, style: bold)],
+          for (final r in s.refunds) ...[
+            rule,
+            pair('คืนเงิน ${dateTimeLabel(r.date)}', '-${plain(r.amount)}', style: bold),
+            for (final it in s.items)
+              if (r.items[it.id] != null)
+                pair('  ${it.productName} × ${qty(r.items[it.id]!)}', '', style: small),
+            if (r.reason != null) Text('  ${r.reason}', style: small),
+          ],
+          if (s.refunds.isNotEmpty) pair('คงเหลือสุทธิ', baht(s.kept), style: bold),
           if (header.footer != null) ...[rule, Text(header.footer!, textAlign: TextAlign.center)],
         ],
       ),
@@ -101,13 +111,21 @@ class ReceiptView extends StatelessWidget {
 }
 
 /// Full screen receipt after a sale, or when looking a bill up again.
-class ReceiptScreen extends StatelessWidget {
+class ReceiptScreen extends StatefulWidget {
   final Sale sale;
   final bool justSold;
   const ReceiptScreen({super.key, required this.sale, this.justSold = false});
+  @override
+  State<ReceiptScreen> createState() => _ReceiptScreenState();
+}
+
+class _ReceiptScreenState extends State<ReceiptScreen> {
+  late Sale sale = widget.sale;
+  bool get justSold => widget.justSold && sale.refunds.isEmpty;
 
   @override
   Widget build(BuildContext context) {
+    final canRefund = me!.canVoid && !sale.queued && !sale.fullyRefunded && sale.taxInvoiceNo == null && sale.id > 0;
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -126,8 +144,16 @@ class ReceiptScreen extends StatelessWidget {
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: justSold ? brand : ink),
                     ),
                   ),
+                  if (canRefund)
+                    TextButton(
+                      onPressed: () async {
+                        final r = await openRefund(context, sale);
+                        if (r != null && mounted) setState(() => sale = r);
+                      },
+                      child: const Text('คืนเงิน', style: TextStyle(color: danger, fontWeight: FontWeight.w600)),
+                    ),
                   TextButton(
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: () => Navigator.pop(context, sale),
                     child: const Text('ปิด', style: TextStyle(color: muted)),
                   ),
                 ],
@@ -159,7 +185,7 @@ class ReceiptScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: FilledButton(
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => Navigator.pop(context, sale),
                 style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 child: Text(justSold ? 'ขายบิลต่อไป' : 'กลับ'),
               ),
@@ -199,7 +225,10 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
 
   Widget _row(BuildContext context, Sale s) {
     return InkWell(
-      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: s))),
+      onTap: () async {
+        final r = await Navigator.of(context).push(MaterialPageRoute<Sale>(builder: (_) => ReceiptScreen(sale: s)));
+        if (r != null && r.refunds.length != s.refunds.length) _load();
+      },
       child: Container(
         decoration: const BoxDecoration(
           border: Border(bottom: BorderSide(color: line)),
@@ -214,8 +243,8 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
                   Text(s.number, style: const TextStyle(fontWeight: FontWeight.w600)),
                   Text(
                     '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}'
-                    '${s.voided ? ' · ยกเลิกแล้ว' : ''}${s.queued ? ' · รอส่ง' : ''}',
-                    style: TextStyle(fontSize: 13, color: s.voided ? danger : muted),
+                    '${s.refundLabel != null ? ' · ${s.refundLabel}' : ''}${s.queued ? ' · ยังไม่ซิงค์' : ''}',
+                    style: TextStyle(fontSize: 13, color: s.refundLabel != null ? danger : muted),
                   ),
                 ],
               ),
@@ -225,7 +254,7 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontFeatures: tabular,
-                decoration: s.voided ? TextDecoration.lineThrough : null,
+                decoration: s.fullyRefunded ? TextDecoration.lineThrough : null,
               ),
             ),
           ],

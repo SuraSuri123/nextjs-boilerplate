@@ -67,7 +67,8 @@ export const errorText = (e: unknown) =>
 
 export const MOVE_LABELS: Record<MoveReason, string> = {
   sale: 'ขาย',
-  void: 'ยกเลิกบิล',
+  void: 'คืนเงิน (ทั้งบิล)',
+  refund: 'คืนเงิน',
   receive: 'รับเข้า',
   adjust: 'ปรับยอดนับ',
   create: 'ยอดตั้งต้น',
@@ -79,9 +80,11 @@ export const MOVE_LABELS: Record<MoveReason, string> = {
 
 export const REMOVE_REASONS: RemoveReason[] = ['waste', 'use', 'lost', 'return'];
 
-export const isOut = (p: { stock_quantity: number }) => p.stock_quantity <= 0;
-export const isLow = (p: { stock_quantity: number; low_stock_at: number }) =>
-  !isOut(p) && p.stock_quantity <= p.low_stock_at;
+/** Products sold without counting stock (v9 track_stock false) are never out or low. */
+export const isOut = (p: { stock_quantity: number; track_stock?: boolean }) =>
+  p.track_stock !== false && p.stock_quantity <= 0;
+export const isLow = (p: { stock_quantity: number; low_stock_at: number; track_stock?: boolean }) =>
+  p.track_stock !== false && !isOut(p) && p.stock_quantity <= p.low_stock_at;
 
 /** Date and time in Thai, e.g. "8 ธ.ค. 14:05". */
 export const dateTimeLabel = (iso: string) =>

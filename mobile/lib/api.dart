@@ -124,7 +124,7 @@ class ProductStore extends ChangeNotifier {
   /// Takes a sale made offline out of the stock shown on this phone, until
   /// the next load from the database brings the real numbers.
   Future<void> applyLocalSale(Map<int, double> sold) async {
-    products = [for (final p in products) sold.containsKey(p.id) ? p.withStock(p.stock - sold[p.id]!) : p];
+    products = [for (final p in products) sold.containsKey(p.id) && p.trackStock ? p.withStock(p.stock - sold[p.id]!) : p];
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -154,6 +154,7 @@ Future<int> saveProduct({
   String? sku,
   double initialStock = 0,
   bool? vatExempt,
+  Map<String, dynamic>? extra,
 }) async {
   final r = await rpc('save_product', {
     'p_product_id': id,
@@ -166,6 +167,8 @@ Future<int> saveProduct({
     'p_sku': sku,
     'p_initial_stock': initialStock,
     'p_vat_exempt': ?vatExempt,
+    // v9: barcode, track_stock, mode, color, shape
+    'p_extra': ?extra,
   });
   return i(r);
 }
@@ -271,6 +274,30 @@ Future<List<Sale>> receiptsOfDay(String day) async {
 Future<void> saveStoreSettings(Map<String, String?> s) => rpc('save_store_settings', {'p': s});
 
 Future<void> voidSale(int saleId) => rpc('void_sale', {'p_sale_id': saleId});
+
+/// Gives back some or all of a bill (v9). [items]: quantity by sale_item_id;
+/// null = everything not yet given back. Needs the internet.
+/// Returns the bill with its refunds.
+Future<Sale> refundSale({
+  required int saleId,
+  Map<int, double>? items,
+  required String pay,
+  String? reason,
+  required String clientId,
+  String? shiftId,
+}) async {
+  final r = await rpc('refund_sale', {
+    'p': {
+      'sale_id': saleId,
+      if (items != null) 'items': [for (final e in items.entries) {'sale_item_id': e.key, 'quantity': e.value}],
+      'pay': pay,
+      'reason': ?reason,
+      'client_id': clientId,
+      'shift_id': ?shiftId,
+    },
+  });
+  return Sale.fromJson(r as Map<String, dynamic>);
+}
 
 /// Sales of one Thai day, newest first.
 Future<List<Sale>> salesOfDay(String day) async {

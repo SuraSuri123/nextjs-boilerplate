@@ -583,3 +583,108 @@ class Glyph extends StatelessWidget {
     style: TextStyle(fontSize: size, height: 1, color: color ?? ink, fontWeight: weight),
   );
 }
+
+/// Colours of product buttons on the sell screen (v9), by tile_color.
+const tilePalette = {
+  'grey': Color(0xFF8A8F98),
+  'red': Color(0xFFD64545),
+  'orange': Color(0xFFE07B39),
+  'amber': Color(0xFFD9A521),
+  'green': Color(0xFF3E9B5A),
+  'teal': Color(0xFF2A9D8F),
+  'blue': Color(0xFF3B7DD8),
+  'violet': Color(0xFF8B5CC7),
+};
+
+const tileColorNames = {
+  'grey': 'เทา',
+  'red': 'แดง',
+  'orange': 'ส้ม',
+  'amber': 'เหลือง',
+  'green': 'เขียว',
+  'teal': 'เขียวน้ำทะเล',
+  'blue': 'น้ำเงิน',
+  'violet': 'ม่วง',
+};
+
+const tileShapeNames = {'square': 'สี่เหลี่ยม', 'circle': 'วงกลม', 'diamond': 'ข้าวหลามตัด', 'hexagon': 'หกเหลี่ยม'};
+
+/// Clips a product button to its shape.
+class TileClipper extends CustomClipper<Path> {
+  final String shape;
+  const TileClipper(this.shape);
+
+  @override
+  Path getClip(Size s) {
+    final w = s.width, h = s.height;
+    switch (shape) {
+      case 'circle':
+        return Path()..addOval(Offset.zero & s);
+      case 'diamond':
+        return Path()
+          ..moveTo(w / 2, 0)
+          ..lineTo(w, h / 2)
+          ..lineTo(w / 2, h)
+          ..lineTo(0, h / 2)
+          ..close();
+      case 'hexagon':
+        return Path()
+          ..moveTo(w * 0.25, 0)
+          ..lineTo(w * 0.75, 0)
+          ..lineTo(w, h / 2)
+          ..lineTo(w * 0.75, h)
+          ..lineTo(w * 0.25, h)
+          ..lineTo(0, h / 2)
+          ..close();
+      default:
+        return Path()..addRect(Offset.zero & s);
+    }
+  }
+
+  @override
+  bool shouldReclip(TileClipper old) => old.shape != shape;
+}
+
+/// The face of a product button: its colour and shape with the name written
+/// on it. With no colour chosen, a pale square with dark writing.
+class TileFace extends StatelessWidget {
+  final String name;
+  final String? color;
+  final String shape;
+  final double fontSize;
+  const TileFace({super.key, required this.name, this.color, this.shape = 'square', this.fontSize = 15});
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = tilePalette[color];
+    // narrow shapes leave less room for the words
+    final inset = switch (shape) {
+      'diamond' => 0.22,
+      'circle' => 0.12,
+      'hexagon' => 0.14,
+      _ => 0.04,
+    };
+    return LayoutBuilder(
+      builder: (_, c) => ClipPath(
+        clipper: TileClipper(shape),
+        child: Container(
+          color: fill ?? const Color(0xFFF4F4F1),
+          alignment: Alignment.center,
+          padding: EdgeInsets.all(c.maxWidth * inset),
+          child: Text(
+            name,
+            maxLines: shape == 'diamond' ? 3 : 4,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: fontSize,
+              height: 1.25,
+              fontWeight: FontWeight.w700,
+              color: fill == null ? ink : Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
