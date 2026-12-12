@@ -439,6 +439,26 @@ class ErrorLine extends StatelessWidget {
   );
 }
 
+/// Shown above a list that came from the phone's own copy because the
+/// internet is gone: when that copy was loaded.
+class SavedNote extends StatelessWidget {
+  final DateTime savedAt;
+  const SavedNote(this.savedAt, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final iso = savedAt.toUtc().toIso8601String();
+    final when = thaiDayOf(iso) == todayTH() ? 'วันนี้ ${timeLabel(iso)}' : dateTimeLabel(iso);
+    return Container(
+      color: warnSoft,
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Text(
+        'ไม่มีอินเทอร์เน็ต · แสดงข้อมูลที่เก็บในเครื่องเมื่อ $when',
+        style: TextStyle(fontSize: 13, color: warnInk, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
 class EmptyText extends StatelessWidget {
   final String text;
   const EmptyText(this.text, {super.key});
