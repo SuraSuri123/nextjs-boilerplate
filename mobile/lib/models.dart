@@ -12,7 +12,8 @@ const paymentLabels = {'cash': 'เงินสด', 'transfer': 'โอน/ส�
 
 const moveLabels = {
   'sale': 'ขาย',
-  'void': 'ยกเลิกบิล',
+  'void': 'คืนเงิน (ทั้งบิล)',
+  'refund': 'คืนเงิน',
   'receive': 'รับเข้า',
   'adjust': 'ปรับยอดนับ',
   'create': 'ยอดตั้งต้น',
@@ -22,6 +23,12 @@ const moveLabels = {
   'return': 'คืนผู้ขาย',
 };
 const removeReasons = ['waste', 'use', 'lost', 'return'];
+
+/// Colours a product button on the sell screen may have (v9).
+const tileColors = ['grey', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet'];
+
+/// Shapes of a product button (v9).
+const tileShapes = ['square', 'circle', 'diamond', 'hexagon'];
 
 class Product {
   final int id;
@@ -39,6 +46,15 @@ class Product {
   /// Sold without VAT (e.g. fresh vegetables, eggs).
   final bool vatExempt;
 
+  /// v9: barcode for scanning; false = sold without counting stock.
+  final String? barcode;
+  final bool trackStock;
+
+  /// v9: sell-screen button: 'color' (colour + shape) or 'image' (the photo).
+  final String tileMode;
+  final String? tileColor;
+  final String tileShape;
+
   const Product({
     required this.id,
     this.sku,
@@ -52,6 +68,11 @@ class Product {
     this.imageUrl,
     this.isActive = true,
     this.vatExempt = false,
+    this.barcode,
+    this.trackStock = true,
+    this.tileMode = 'color',
+    this.tileColor,
+    this.tileShape = 'square',
   });
 
   factory Product.fromJson(Map<String, dynamic> j) => Product(
@@ -67,6 +88,12 @@ class Product {
     imageUrl: j['image_url'] as String?,
     isActive: j['is_active'] as bool? ?? true,
     vatExempt: j['vat_exempt'] == true,
+    barcode: j['barcode'] as String?,
+    trackStock: j['track_stock'] != false,
+    // products saved before v9 had only a photo: keep showing it
+    tileMode: j['tile_mode'] as String? ?? (j['image_url'] != null ? 'image' : 'color'),
+    tileColor: j['tile_color'] as String?,
+    tileShape: j['tile_shape'] as String? ?? 'square',
   );
 
   Map<String, dynamic> toJson() => {
@@ -82,6 +109,11 @@ class Product {
     'image_url': imageUrl,
     'is_active': isActive,
     'vat_exempt': vatExempt,
+    'barcode': barcode,
+    'track_stock': trackStock,
+    'tile_mode': tileMode,
+    'tile_color': tileColor,
+    'tile_shape': tileShape,
   };
 
   Product withStock(double s) => Product(
@@ -97,11 +129,22 @@ class Product {
     imageUrl: imageUrl,
     isActive: isActive,
     vatExempt: vatExempt,
+    barcode: barcode,
+    trackStock: trackStock,
+    tileMode: tileMode,
+    tileColor: tileColor,
+    tileShape: tileShape,
   );
 
   bool get isKg => unit == 'kg';
-  bool get isOut => stock <= 0;
-  bool get isLow => !isOut && stock <= lowAt;
+  bool get isOut => trackStock && stock <= 0;
+  bool get isLow => trackStock && !isOut && stock <= lowAt;
+
+  /// Show the photo on the sell screen (when there is one).
+  bool get showsImage => tileMode == 'image' && imageUrl != null;
+
+  /// Most that may go in the cart while online.
+  double get sellable => trackStock ? stock : double.infinity;
   String get unitText => unitLabel(unit);
 }
 
@@ -165,6 +208,10 @@ class Sale {
 
   /// Number of the full tax invoice made for this bill, if any.
   final String? taxInvoiceNo;
+
+  /// v9: money given back so far, and each refund.
+  final double refunded;
+  final List<Refund> refunds;
   Sale.fromJson(Map<String, dynamic> j)
     : id = i(j['sale_id']),
       date = j['sale_date'] as String,
@@ -187,9 +234,29 @@ class Sale {
       docKind = j['doc_kind'] as String? ?? 'receipt',
       posNo = j['pos_no'] as String?,
       taxInvoiceNo = (j['tax_invoice'] as Map?)?['invoice_no'] as String?,
+      refunded = n(j['refunded_amount']),
+      refunds = ((j['refunds'] as List?) ?? []).map((e) => Refund.fromJson(e as Map<String, dynamic>)).toList(),
       items = ((j['sale_items'] as List?) ?? []).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList()
         ..sort((a, b) => a.id.compareTo(b.id));
+  /// Cancelled before v9 (whole bill, money and stock back).
   bool get voided => status == 'voided';
+
+  /// How much of line [saleItemId] was given back already.
+  double refundedQty(int saleItemId) =>
+      refunds.fold(0.0, (s, r) => s + (r.items[saleItemId] ?? 0));
+
+  /// What can still be given back of line [it].
+  double refundable(SaleItem it) => it.quantity - refundedQty(it.id);
+
+  /// Every line given back (or cancelled before v9).
+  bool get fullyRefunded => voided || (items.isNotEmpty && items.every((it) => refundable(it) <= 0));
+  bool get partlyRefunded => !fullyRefunded && refunds.isNotEmpty;
+
+  /// What the shop kept.
+  double get kept => voided ? 0 : total - refunded;
+
+  /// "คืนเงินแล้ว", "คืนเงินบางส่วน" or null.
+  String? get refundLabel => fullyRefunded ? 'คืนเงินแล้ว' : (partlyRefunded ? 'คืนเงินบางส่วน' : null);
   bool get isTaxInvoice => docKind == 'abb_tax_invoice';
 
   /// Receipt number, or the database number for bills made before v6.
@@ -198,10 +265,40 @@ class Sale {
   double? get change => cashReceived == null ? null : cashReceived! - cash;
 }
 
+/// One refund of a bill (v9).
+class Refund {
+  final int id;
+  final String date;
+  final double amount, cash, transfer;
+  final String? reason;
+  final String? byName;
+
+  /// Quantity given back, by sale_item_id.
+  final Map<int, double> items;
+  Refund.fromJson(Map<String, dynamic> j)
+    : id = i(j['refund_id']),
+      date = j['refunded_at'] as String? ?? '',
+      amount = n(j['amount']),
+      cash = n(j['cash_amount']),
+      transfer = n(j['transfer_amount']),
+      reason = j['reason'] as String?,
+      byName = j['created_by_name'] as String?,
+      items = {
+        for (final e in ((j['items'] as List?) ?? const []).cast<Map>())
+          i(e['sale_item_id']): n(e['quantity']),
+      };
+}
+
 class SummaryRow {
   final String period;
   final int bills;
   final double revenue, cost, profit, cash, transfer;
+
+  /// v9: sales before discount, bill discounts and refunds (revenue = gross - discounts - refunds).
+  final double gross, discounts, refunds;
+
+  /// Hour of the day (0-23) when grouped by hour.
+  final int? hour;
   const SummaryRow({
     this.period = '',
     this.bills = 0,
@@ -210,6 +307,10 @@ class SummaryRow {
     this.profit = 0,
     this.cash = 0,
     this.transfer = 0,
+    this.gross = 0,
+    this.discounts = 0,
+    this.refunds = 0,
+    this.hour,
   });
   SummaryRow.fromJson(Map<String, dynamic> j)
     : period = (j['period'] as String).substring(0, 10),
@@ -218,7 +319,12 @@ class SummaryRow {
       cost = n(j['cost']),
       profit = n(j['profit']),
       cash = n(j['cash']),
-      transfer = n(j['transfer']);
+      transfer = n(j['transfer']),
+      // before v9 the database sent no gross: revenue was the whole of it
+      gross = j.containsKey('gross') ? n(j['gross']) : n(j['revenue']),
+      discounts = n(j['discounts']),
+      refunds = n(j['refunds']),
+      hour = j['hour'] == null ? null : i(j['hour']);
 
   SummaryRow operator +(SummaryRow o) => SummaryRow(
     period: period,
@@ -228,6 +334,9 @@ class SummaryRow {
     profit: profit + o.profit,
     cash: cash + o.cash,
     transfer: transfer + o.transfer,
+    gross: gross + o.gross,
+    discounts: discounts + o.discounts,
+    refunds: refunds + o.refunds,
   );
 
   static SummaryRow sum(Iterable<SummaryRow> rows) => rows.fold(const SummaryRow(), (a, b) => a + b);

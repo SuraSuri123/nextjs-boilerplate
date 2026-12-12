@@ -26,3 +26,15 @@ set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 select issue_tax_invoice(:demo_sale, '{"buyer_name":"บริษัท ตัวอย่าง จำกัด","buyer_address":"99 ถ.พหลโยธิน แขวงสามเสนใน เขตพญาไท กรุงเทพฯ 10400","buyer_tax_id":"0105555123450"}') is not null;
 reset role;
+
+-- v9: product buttons in colours and shapes; a bill with one line given back.
+update products set tile_color = 'blue', tile_shape = 'circle' where name = 'น้ำดื่ม 600 มล.';
+update products set tile_color = 'red' where name = 'โค้ก 325 มล.';
+update products set tile_color = 'amber', tile_shape = 'hexagon', barcode = '8850999320014' where name = 'กาแฟกระป๋อง';
+select s.sale_id as demo_refund, i.sale_item_id as demo_refund_line
+from sales s join sale_items i using (sale_id) where s.receipt_no = 'DEMO-000004' \gset
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"quantity":2}],"reason":"ขวดบุบ"}', :demo_refund,
+  :demo_refund_line)::jsonb) is not null;
+reset role;

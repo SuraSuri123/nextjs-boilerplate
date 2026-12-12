@@ -67,7 +67,8 @@ export const errorText = (e: unknown) =>
 
 export const MOVE_LABELS: Record<MoveReason, string> = {
   sale: 'ขาย',
-  void: 'ยกเลิกบิล',
+  void: 'คืนเงิน (ทั้งบิล)',
+  refund: 'คืนเงิน',
   receive: 'รับเข้า',
   adjust: 'ปรับยอดนับ',
   create: 'ยอดตั้งต้น',

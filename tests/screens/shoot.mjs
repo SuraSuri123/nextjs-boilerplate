@@ -132,6 +132,30 @@ if (APP) {
       await page.waitForTimeout(2000);
       await page.screenshot({ path: `${out}/app-${size.name}-${name}.png` });
     }
+    // From here on Flutter's accessibility tree is switched on, so buttons can
+    // be found by their words instead of by position.
+    await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
+    await page.waitForTimeout(500);
+    // Refund sheet of the first bill that can still be refunded (still on the summary).
+    await page.getByRole('button', { name: 'คืนเงิน', exact: true }).first().click();
+    await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: 'คืนทั้งหมด' }).click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${out}/app-${size.name}-4-refund.png` });
+    await page.getByRole('button', { name: 'ปิด' }).first().click();
+    await page.waitForTimeout(800);
+    // The product page: a product with a colour button and a barcode.
+    await page.getByText('สต็อก', { exact: true }).first().click();
+    await page.waitForTimeout(1500);
+    await page.getByText('กาแฟกระป๋อง').first().click();
+    await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/app-${size.name}-5-product.png` });
+    await page.mouse.move(size.width / 2, size.height / 2);
+    await page.mouse.wheel(0, 2000);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${out}/app-${size.name}-5b-product-end.png` });
     reached();
     await ctx.close();
   }

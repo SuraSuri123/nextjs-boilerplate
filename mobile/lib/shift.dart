@@ -32,7 +32,8 @@ class ShiftStore extends ChangeNotifier {
   double _n(String k) => n(current?[k]);
 
   /// What should be in the drawer, by this phone's own count.
-  double get expectedCash => round2(_n('opening_cash') + _n('cash_sales') + _n('cash_in') - _n('cash_out'));
+  double get expectedCash =>
+      round2(_n('opening_cash') + _n('cash_sales') + _n('cash_in') - _n('cash_out') - _n('cash_refunds'));
 
   Future<void> open(String userId) async {
     _user = userId;
@@ -88,6 +89,14 @@ class ShiftStore extends ChangeNotifier {
     current!['cash_sales'] = round2(_n('cash_sales') + cash);
     current!['transfer_sales'] = round2(_n('transfer_sales') + transfer);
     current!['bills'] = (current!['bills'] as num? ?? 0).toInt() + 1;
+    await _save();
+  }
+
+  /// Cash given back to a customer during the shift (the database records
+  /// the refund itself; this keeps the phone's own drawer count right).
+  Future<void> addRefund(double cash) async {
+    if (current == null || cash <= 0) return;
+    current!['cash_refunds'] = round2(_n('cash_refunds') + cash);
     await _save();
   }
 

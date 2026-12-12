@@ -25,7 +25,7 @@ const PERM_LABELS: { key: keyof StaffPerms; label: string; hint: string }[] = [
   { key: 'can_adjust', label: 'ปรับสต็อก', hint: 'นับสต็อก ของเสีย ใช้เอง สูญหาย คืนผู้ขาย' },
   { key: 'can_edit_products', label: 'แก้สินค้า ราคา และรูป', hint: 'เห็นราคาทุนด้วย' },
   { key: 'can_view_reports', label: 'ดูรายงานยอดขายและกำไร', hint: 'และรับแจ้งเตือนสรุปยอด' },
-  { key: 'can_void', label: 'ยกเลิกบิลที่บันทึกแล้ว', hint: '' },
+  { key: 'can_void', label: 'คืนเงินบิลที่ขายแล้ว', hint: '' },
 ];
 
 const DEFAULT_PERMS: StaffPerms = {

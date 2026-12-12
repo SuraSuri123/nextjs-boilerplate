@@ -62,7 +62,22 @@ export interface Sale {
   doc_kind?: 'receipt' | 'abb_tax_invoice';
   pos_no?: string | null;
   tax_invoice?: TaxInvoice | null;
+  /** v9: money given back so far, and each refund. */
+  refunded_amount?: number;
+  refunds?: Refund[];
   sale_items: SaleItem[];
+}
+
+/** One refund of a bill (v9): some or all of its lines given back. */
+export interface Refund {
+  refund_id: number;
+  refunded_at: string;
+  amount: number;
+  cash_amount: number;
+  transfer_amount: number;
+  reason: string | null;
+  created_by_name: string | null;
+  items: { sale_item_id: number; product_id: number; quantity: number; amount: number }[];
 }
 
 /** A full tax invoice made for a customer who asked (v8). */
@@ -142,6 +157,8 @@ export interface SummaryRow {
   profit: number;
   cash: number;
   transfer: number;
+  /** v9: refunds made in the period (already taken off revenue). */
+  refunds?: number;
 }
 
 export interface ProductInput {
@@ -158,7 +175,7 @@ export interface ProductInput {
   vat_exempt?: boolean;
 }
 
-export type MoveReason = 'sale' | 'void' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
+export type MoveReason = 'sale' | 'void' | 'refund' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
 export type RemoveReason = 'waste' | 'use' | 'lost' | 'return';
 
 export interface StockMove {

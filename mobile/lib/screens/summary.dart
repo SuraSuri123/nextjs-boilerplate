@@ -4,6 +4,7 @@ import '../api.dart';
 import '../format.dart';
 import '../models.dart';
 import '../ui.dart';
+import 'refund.dart';
 
 enum _Mode { day, month, product }
 
@@ -132,6 +133,7 @@ class _Totals extends StatelessWidget {
           ),
         ),
         const Divider(),
+        if (t.refunds > 0) row('คืนเงิน', '-${baht(t.refunds)}', danger),
         row('ต้นทุน', baht(t.cost)),
         row('กำไร', baht(t.profit), t.profit < 0 ? danger : brand),
         row(paymentLabels['cash']!, baht(t.cash)),
@@ -175,21 +177,11 @@ class _DayViewState extends State<_DayView> {
     }
   }
 
-  Future<void> _cancel(Sale s) async {
-    final ok = await confirm(
-      context,
-      'ยกเลิกบิลเวลา ${timeLabel(s.date)} ยอด ${baht(s.total)}? สินค้าจะคืนเข้าสต็อก',
-      ok: 'ยกเลิกบิล',
-      destructive: true,
-    );
-    if (!ok) return;
+  Future<void> _refund(Sale s) async {
     setState(() => busyId = s.id);
     try {
-      await voidSale(s.id);
-      if (mounted) toast(context, 'ยกเลิกบิลแล้ว');
-      await _load();
-    } catch (e) {
-      if (mounted) toast(context, errorText(e), error: true);
+      final r = await openRefund(context, s);
+      if (r != null) await _load();
     } finally {
       if (mounted) setState(() => busyId = null);
     }
@@ -224,7 +216,7 @@ class _DayViewState extends State<_DayView> {
   Widget _bill(Sale s) {
     const small = TextStyle(fontSize: 14, color: Color(0xFF334155), fontFeatures: tabular);
     return Opacity(
-      opacity: s.voided ? 0.6 : 1,
+      opacity: s.fullyRefunded ? 0.6 : 1,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
         child: Column(
@@ -238,10 +230,10 @@ class _DayViewState extends State<_DayView> {
                       text:
                           '${s.number} · ${timeLabel(s.date)} · ${s.payment == 'mixed' ? 'สด ${baht(s.cash)} + โอน ${baht(s.transfer)}' : paymentLabels[s.payment] ?? s.payment}',
                       children: [
-                        if (s.voided)
-                          const TextSpan(
-                            text: '  ยกเลิกแล้ว',
-                            style: TextStyle(color: danger, fontWeight: FontWeight.w700),
+                        if (s.refundLabel != null)
+                          TextSpan(
+                            text: '  ${s.refundLabel}',
+                            style: const TextStyle(color: danger, fontWeight: FontWeight.w700),
                           ),
                       ],
                     ),
@@ -254,7 +246,7 @@ class _DayViewState extends State<_DayView> {
                     fontWeight: FontWeight.w800,
                     fontSize: 16,
                     fontFeatures: tabular,
-                    decoration: s.voided ? TextDecoration.lineThrough : null,
+                    decoration: s.fullyRefunded ? TextDecoration.lineThrough : null,
                   ),
                 ),
               ],
@@ -283,13 +275,27 @@ class _DayViewState extends State<_DayView> {
                   Text('-${baht(s.discount)}', style: small.copyWith(color: muted)),
                 ],
               ),
-            if (!s.voided && me!.canVoid)
+            for (final r in s.refunds)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'คืนเงิน ${timeLabel(r.date)}${r.reason != null ? ' · ${r.reason}' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: small.copyWith(color: danger),
+                    ),
+                  ),
+                  Text('-${baht(r.amount)}', style: small.copyWith(color: danger)),
+                ],
+              ),
+            if (!s.fullyRefunded && s.taxInvoiceNo == null && me!.canVoid)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36)),
-                  onPressed: busyId == s.id ? null : () => _cancel(s),
-                  child: const Text('ยกเลิกบิล', style: TextStyle(color: danger, fontSize: 14)),
+                  onPressed: busyId == s.id ? null : () => _refund(s),
+                  child: const Text('คืนเงิน', style: TextStyle(color: danger, fontSize: 14)),
                 ),
               ),
           ],

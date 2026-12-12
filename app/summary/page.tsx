@@ -6,7 +6,7 @@ import ProductSales from '@/components/ProductSales';
 import { IssueTaxInvoiceSheet, TaxInvoicePrint } from '@/components/TaxInvoice';
 import { useToast } from '@/components/Toast';
 import VatReport from '@/components/VatReport';
-import { cancelTaxInvoice, incomeSummary, salesOfDay, shiftsOfDay, voidSale } from '@/lib/api';
+import { cancelTaxInvoice, incomeSummary, refundSale, salesOfDay, shiftsOfDay } from '@/lib/api';
 import {
   PAYMENT_LABELS,
   UNIT_LABELS,
@@ -43,6 +43,7 @@ const sumRows = (rows: SummaryRow[]): SummaryRow =>
       profit: a.profit + r.profit,
       cash: a.cash + r.cash,
       transfer: a.transfer + r.transfer,
+      refunds: (a.refunds ?? 0) + Number(r.refunds ?? 0),
     }),
     EMPTY
   );
@@ -149,6 +150,7 @@ function Totals({ t }: { t: SummaryRow }) {
       <p className="text-sm text-slate-500">รายได้ · {t.bills} บิล</p>
       <p className="text-4xl font-bold tracking-tight tabular-nums">{baht(t.revenue)}</p>
       <dl className="rows -mx-4 mt-3 divide-y divide-line text-sm">
+        {(t.refunds ?? 0) > 0 && <Row label="คืนเงิน" value={`-${baht(t.refunds ?? 0)}`} tone="text-red-600" />}
         <Row label="ต้นทุน" value={baht(t.cost)} />
         <Row label="กำไร" value={baht(t.profit)} tone={t.profit < 0 ? 'text-red-600' : 'text-brand'} />
         <Row label={PAYMENT_LABELS.cash} value={baht(t.cash)} />
@@ -197,12 +199,18 @@ function DayView({ day }: { day: string }) {
     load();
   }, [load]);
 
-  const cancel = async (s: Sale) => {
-    if (!confirm(`ยกเลิกบิลเวลา ${timeLabel(s.sale_date)} ยอด ${baht(s.total_amount)}? สินค้าจะคืนเข้าสต็อก`)) return;
+  const refund = async (s: Sale) => {
+    const left = s.total_amount - (s.refunded_amount ?? 0);
+    if (
+      !confirm(
+        `คืนเงินบิลเวลา ${timeLabel(s.sale_date)} ${baht(left)} เป็นเงินสด? สินค้าที่เหลือในบิลจะคืนเข้าสต็อก\n(คืนบางรายการทำได้ในแอพ)`
+      )
+    )
+      return;
     setBusyId(s.sale_id);
     try {
-      await voidSale(s.sale_id);
-      showToast('ยกเลิกบิลแล้ว');
+      await refundSale(s.sale_id, s.payment_method === 'transfer' ? 'transfer' : 'cash', null);
+      showToast('คืนเงินแล้ว');
       await load();
     } catch (e) {
       showToast(errorText(e), 'error');
@@ -245,7 +253,17 @@ function DayView({ day }: { day: string }) {
       ) : (
         <ul className="rows -mx-4 divide-y divide-line">
           {sales.map((s) => {
-            const voided = s.status === 'voided';
+            const refunds = s.refunds ?? [];
+            const voided =
+              s.status === 'voided' ||
+              s.sale_items.every(
+                (i) =>
+                  refunds.reduce(
+                    (t, r) => t + r.items.filter((x) => x.sale_item_id === i.sale_item_id).reduce((q, x) => q + Number(x.quantity), 0),
+                    0
+                  ) >= i.quantity
+              );
+            const partly = !voided && refunds.length > 0;
             return (
               <li key={s.sale_id} className={`px-4 py-3 ${voided ? 'opacity-60' : ''}`}>
                 <div className="flex items-center justify-between">
@@ -255,7 +273,8 @@ function DayView({ day }: { day: string }) {
                       ? `สด ${baht(s.cash_amount ?? 0)} + โอน ${baht(s.transfer_amount ?? 0)}`
                       : PAYMENT_LABELS[s.payment_method]}
                     {s.offline && <span className="ml-2 text-amber-700">ออฟไลน์</span>}
-                    {voided && <span className="ml-2 font-semibold text-red-600">ยกเลิกแล้ว</span>}
+                    {voided && <span className="ml-2 font-semibold text-red-600">คืนเงินแล้ว</span>}
+                    {partly && <span className="ml-2 font-semibold text-red-600">คืนเงินบางส่วน</span>}
                   </p>
                   <p className={`font-bold tabular-nums ${voided ? 'line-through' : ''}`}>{baht(s.total_amount)}</p>
                 </div>
@@ -277,6 +296,15 @@ function DayView({ day }: { day: string }) {
                       <span className="tabular-nums">-{baht(s.discount_amount)}</span>
                     </li>
                   )}
+                  {refunds.map((r) => (
+                    <li key={`r${r.refund_id}`} className="flex justify-between gap-2 text-red-600">
+                      <span className="truncate">
+                        คืนเงิน {timeLabel(r.refunded_at)}
+                        {r.reason ? ` · ${r.reason}` : ''}
+                      </span>
+                      <span className="tabular-nums">-{baht(r.amount)}</span>
+                    </li>
+                  ))}
                   {s.vat_rate != null && (
                     <li className="flex justify-between text-slate-500">
                       <span>
@@ -318,13 +346,15 @@ function DayView({ day }: { day: string }) {
                             ออกใบกำกับภาษีเต็มรูป
                           </button>
                         )}
-                        <button
-                          onClick={() => cancel(s)}
-                          disabled={busyId === s.sale_id}
-                          className="py-2 text-sm text-red-600 disabled:opacity-50"
-                        >
-                          ยกเลิกบิล
-                        </button>
+                        {me.can_void && (
+                          <button
+                            onClick={() => refund(s)}
+                            disabled={busyId === s.sale_id}
+                            className="py-2 text-sm text-red-600 disabled:opacity-50"
+                          >
+                            คืนเงิน
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

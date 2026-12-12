@@ -4,6 +4,13 @@
 select count(*) = 1 and bool_and(total_amount = 20.00 and vat_rate is null and doc_kind = 'receipt'
                                  and vat_amount = 0 and status = 'completed') as old_bill_ok
 from sales where receipt_no = 'UP-000001' \gset
+select tile_mode = 'image' as photo_kept from products where name = 'น้ำดื่ม 600 มล.' \gset
+\if :photo_kept
+\echo 'upgrade: product photo still shown'
+\else
+\echo 'upgrade: product photo LOST from the sell screen'
+select 1/0;
+\endif
 \if :old_bill_ok
 \echo 'upgrade: old bill unchanged'
 \else
@@ -11,6 +18,7 @@ from sales where receipt_no = 'UP-000001' \gset
 select 1/0;
 \endif
 \else
+update products set image_url = 'https://example.com/water.jpg' where name = 'น้ำดื่ม 600 มล.';
 select exists (select 1 from pg_proc where proname = 'checkout_sale') as has_checkout \gset
 \if :has_checkout
 select product_id as water from products where name = 'น้ำดื่ม 600 มล.' \gset

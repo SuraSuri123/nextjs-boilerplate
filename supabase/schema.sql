@@ -338,8 +338,12 @@ alter table tax_invoices enable row level security;
 alter table products add column if not exists barcode     text;
 -- false: sold without counting stock (e.g. ice, bags, services)
 alter table products add column if not exists track_stock boolean not null default true;
--- Sell-screen tile: a colour and shape, or the photo.
-alter table products add column if not exists tile_mode   text not null default 'color';
+-- Sell-screen tile: a colour and shape, or the photo. Products that already
+-- had a photo keep showing it.
+alter table products add column if not exists tile_mode   text;
+update products set tile_mode = case when image_url is not null then 'image' else 'color' end where tile_mode is null;
+alter table products alter column tile_mode set default 'color';
+alter table products alter column tile_mode set not null;
 alter table products add column if not exists tile_color  text;
 alter table products add column if not exists tile_shape  text not null default 'square';
 alter table products drop constraint if exists products_barcode_check;

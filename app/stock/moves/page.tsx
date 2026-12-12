@@ -12,7 +12,7 @@ type Kind = 'all' | 'in' | 'sale' | 'out' | 'adjust';
 const KINDS: { key: Kind; label: string; reasons?: MoveReason[] }[] = [
   { key: 'all', label: 'ทั้งหมด' },
   { key: 'in', label: 'รับเข้า', reasons: ['receive', 'create'] },
-  { key: 'sale', label: 'ขาย', reasons: ['sale', 'void'] },
+  { key: 'sale', label: 'ขาย', reasons: ['sale', 'void', 'refund'] },
   { key: 'out', label: 'เอาออก', reasons: ['waste', 'use', 'lost', 'return'] },
   { key: 'adjust', label: 'ปรับยอด', reasons: ['adjust'] },
 ];
