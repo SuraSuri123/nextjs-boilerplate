@@ -51,7 +51,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
     final q = search.text.trim().toLowerCase();
     final taken = {for (final l in lines) l.product.id};
     final matches = q.isEmpty
-        ? const <Product>[]
+        ? <Product>[]
         : widget.products
               .where(
                 (p) => !taken.contains(p.id) && (p.name.toLowerCase().contains(q) || (p.sku ?? '').toLowerCase() == q),
@@ -96,7 +96,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
           TextField(
             controller: search,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(hintText: 'ค้นหาสินค้าที่จะรับเข้า'),
+            decoration: InputDecoration(hintText: 'ค้นหาสินค้าที่จะรับเข้า'),
           ),
           for (final p in matches)
             InkWell(
@@ -105,25 +105,25 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
                 search.clear();
               }),
               child: Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(bottom: BorderSide(color: line)),
                 ),
-                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                padding: EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                 child: Row(
                   children: [
-                    const Glyph('+', color: brand),
-                    const SizedBox(width: 8),
+                    Glyph('+', color: brand),
+                    SizedBox(width: 8),
                     Expanded(child: Text(p.name)),
-                    Text('เหลือ ${qty(p.stock)} ${p.unitText}', style: const TextStyle(fontSize: 13, color: muted)),
+                    Text('เหลือ ${qty(p.stock)} ${p.unitText}', style: TextStyle(fontSize: 13, color: muted)),
                   ],
                 ),
               ),
             ),
-          const SizedBox(height: 8),
+          SizedBox(height: 8),
           if (lines.isEmpty)
             const EmptyText('ค้นหาแล้วแตะสินค้าเพื่อเพิ่มลงรายการ')
           else ...[
-            const Row(
+            Row(
               children: [
                 Expanded(child: SizedBox()),
                 SizedBox(
@@ -140,7 +140,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
             ),
             for (final l in lines)
               Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(bottom: BorderSide(color: line)),
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 6),
@@ -158,7 +158,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
                           ),
                           Text(
                             'เหลือ ${qty(l.product.stock)} ${l.product.unitText}',
-                            style: const TextStyle(fontSize: 12, color: muted),
+                            style: TextStyle(fontSize: 12, color: muted),
                           ),
                         ],
                       ),
@@ -180,7 +180,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
                     ),
                     TextButton(
                       onPressed: () => setState(() => lines.remove(l)),
-                      child: const Text('ลบ', style: TextStyle(color: muted)),
+                      child: Text('ลบ', style: TextStyle(color: muted)),
                     ),
                   ],
                 ),
@@ -191,7 +191,7 @@ class _BatchReceiveSheetState extends State<BatchReceiveSheet> {
               decoration: const InputDecoration(hintText: 'หมายเหตุ เช่น ซื้อจากแม็คโคร'),
             ),
             const SizedBox(height: 4),
-            const Text('ช่องทุนว่าง = ใช้ราคาทุนเดิม', style: TextStyle(fontSize: 12, color: muted)),
+            Text('ช่องทุนว่าง = ใช้ราคาทุนเดิม', style: TextStyle(fontSize: 12, color: muted)),
           ],
         ],
       ),

@@ -48,10 +48,10 @@ class _ShiftSheetState extends State<ShiftSheet> {
   }
 
   Widget _row(String l, String v, {TextStyle? style}) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
+    padding: EdgeInsets.symmetric(vertical: 3),
     child: DefaultTextStyle.merge(
-      style: (style ?? const TextStyle(fontSize: 15)).copyWith(fontFeatures: tabular),
-      child: Row(children: [Text(l), const Spacer(), Text(v)]),
+      style: (style ?? TextStyle(fontSize: 15)).copyWith(fontFeatures: tabular),
+      child: Row(children: [Text(l), Spacer(), Text(v)]),
     ),
   );
 
@@ -77,13 +77,13 @@ class _ShiftSheetState extends State<ShiftSheet> {
                 await shift.start(round2(v));
                 if (mounted) Navigator.pop(context);
               }),
-        child: const Text('เปิดกะ'),
+        child: Text('เปิดกะ'),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('ใส่เงินทอนที่มีในลิ้นชักตอนเริ่ม', style: TextStyle(color: muted)),
-          const SizedBox(height: 10),
+          Text('ใส่เงินทอนที่มีในลิ้นชักตอนเริ่ม', style: TextStyle(color: muted)),
+          SizedBox(height: 10),
           NumField(
             amount,
             hint: 'เงินทอนตั้งต้น (บาท)',
@@ -103,15 +103,15 @@ class _ShiftSheetState extends State<ShiftSheet> {
       footer: Row(
         children: [
           Expanded(
-            child: OutlinedButton(onPressed: () => _go(_Step.cashIn), child: const Text('เงินเข้า')),
+            child: OutlinedButton(onPressed: () => _go(_Step.cashIn), child: Text('เงินเข้า')),
           ),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           Expanded(
-            child: OutlinedButton(onPressed: () => _go(_Step.cashOut), child: const Text('เงินออก')),
+            child: OutlinedButton(onPressed: () => _go(_Step.cashOut), child: Text('เงินออก')),
           ),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           Expanded(
-            child: FilledButton(onPressed: () => _go(_Step.close), child: const Text('ปิดกะ')),
+            child: FilledButton(onPressed: () => _go(_Step.close), child: Text('ปิดกะ')),
           ),
         ],
       ),
@@ -121,17 +121,17 @@ class _ShiftSheetState extends State<ShiftSheet> {
           _row('เปิดเมื่อ', dateTimeLabel(c['opened_at'] as String)),
           _row('เงินทอนตั้งต้น', baht(n(c['opening_cash']))),
           _row('ขาย (${i(c['bills'])} บิล) เงินสด', baht(n(c['cash_sales']))),
-          _row('ขาย โอน/สแกน', baht(n(c['transfer_sales'])), style: const TextStyle(fontSize: 15, color: muted)),
+          _row('ขาย โอน/สแกน', baht(n(c['transfer_sales'])), style: TextStyle(fontSize: 15, color: muted)),
           _row('เงินเข้า', baht(n(c['cash_in']))),
           _row('เงินออก', n(c['cash_out']) > 0 ? '-${baht(n(c['cash_out']))}' : baht(0)),
-          const Divider(color: ink, thickness: 2, height: 18),
+          Divider(color: ink, thickness: 2, height: 18),
           _row(
             'ควรมีในลิ้นชัก',
             baht(shift.expectedCash),
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
           ),
-          const SizedBox(height: 6),
-          const Text(
+          SizedBox(height: 6),
+          Text(
             'นับจากบิลที่ขายในเครื่องนี้ บิลที่คืนเงินจากเครื่องอื่นจะปรับตอนปิดกะ',
             style: TextStyle(fontSize: 13, color: muted),
           ),
@@ -151,13 +151,13 @@ class _ShiftSheetState extends State<ShiftSheet> {
                 await shift.cash(kind, round2(v), note.text.trim().isEmpty ? null : note.text.trim());
                 _go(_Step.view);
               }),
-        child: const Text('บันทึก'),
+        child: Text('บันทึก'),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           NumField(amount, hint: 'จำนวนเงิน (บาท)', autofocus: true, fontSize: 22, onChanged: (_) => setState(() {})),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           TextField(
             controller: note,
             maxLength: 200,
@@ -165,7 +165,7 @@ class _ShiftSheetState extends State<ShiftSheet> {
           ),
           TextButton(
             onPressed: () => _go(_Step.view),
-            child: const Text('กลับ', style: TextStyle(color: muted)),
+            child: Text('กลับ', style: TextStyle(color: muted)),
           ),
         ],
       ),
@@ -188,8 +188,8 @@ class _ShiftSheetState extends State<ShiftSheet> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('นับเงินสดทั้งหมดในลิ้นชัก แล้วใส่ยอดที่นับได้', style: TextStyle(color: muted)),
-          const SizedBox(height: 10),
+          Text('นับเงินสดทั้งหมดในลิ้นชัก แล้วใส่ยอดที่นับได้', style: TextStyle(color: muted)),
+          SizedBox(height: 10),
           NumField(
             amount,
             hint: 'เงินที่นับได้ (บาท)',
@@ -197,15 +197,15 @@ class _ShiftSheetState extends State<ShiftSheet> {
             fontSize: 22,
             onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           TextField(
             controller: note,
             maxLength: 200,
-            decoration: const InputDecoration(hintText: 'หมายเหตุ (ถ้ามี)'),
+            decoration: InputDecoration(hintText: 'หมายเหตุ (ถ้ามี)'),
           ),
           TextButton(
             onPressed: () => _go(_Step.view),
-            child: const Text('กลับ', style: TextStyle(color: muted)),
+            child: Text('กลับ', style: TextStyle(color: muted)),
           ),
         ],
       ),
@@ -216,7 +216,7 @@ class _ShiftSheetState extends State<ShiftSheet> {
     final diff = n(r['difference']);
     return SheetFrame(
       title: 'ปิดกะแล้ว',
-      footer: FilledButton(onPressed: () => Navigator.pop(context), child: const Text('เสร็จ')),
+      footer: FilledButton(onPressed: () => Navigator.pop(context), child: Text('เสร็จ')),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -225,7 +225,7 @@ class _ShiftSheetState extends State<ShiftSheet> {
           _row('เงินเข้า / ออก', '${baht(n(r['cash_in']))} / -${baht(n(r['cash_out']))}'),
           _row('ควรมี', baht(n(r['expected_cash']))),
           _row('นับได้', baht(n(r['counted_cash']))),
-          const Divider(color: ink, thickness: 2, height: 18),
+          Divider(color: ink, thickness: 2, height: 18),
           _row(
             diff == 0 ? 'ตรงพอดี' : (diff > 0 ? 'เงินเกิน' : 'เงินขาด'),
             baht(diff.abs()),
@@ -236,8 +236,8 @@ class _ShiftSheetState extends State<ShiftSheet> {
             ),
           ),
           if (r['local'] == true) ...[
-            const SizedBox(height: 8),
-            const Text(
+            SizedBox(height: 8),
+            Text(
               'ยังไม่มีเน็ต ตัวเลขนี้นับจากเครื่องนี้ จะส่งเข้าระบบเมื่อต่อเน็ตได้',
               style: TextStyle(fontSize: 13, color: muted),
             ),
@@ -271,7 +271,7 @@ class _FailedSheetState extends State<FailedSheet> {
               children: [
                 for (final e in List.of(ob.failed))
                   Container(
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       border: Border(bottom: BorderSide(color: line)),
                     ),
                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -282,7 +282,7 @@ class _FailedSheetState extends State<FailedSheet> {
                           '${_labels[e.kind] ?? e.kind} ${e.payload['receipt_no'] ?? ''} · ${dateTimeLabel(e.at)}',
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        Text(e.error ?? '', style: const TextStyle(color: danger, fontSize: 14)),
+                        Text(e.error ?? '', style: TextStyle(color: danger, fontSize: 14)),
                         Row(
                           children: [
                             TextButton(
@@ -300,7 +300,7 @@ class _FailedSheetState extends State<FailedSheet> {
                                 await ob.dropFailed(e);
                                 if (mounted) setState(() {});
                               },
-                              child: const Text('ลบ', style: TextStyle(color: danger)),
+                              child: Text('ลบ', style: TextStyle(color: danger)),
                             ),
                           ],
                         ),

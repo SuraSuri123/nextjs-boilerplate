@@ -5,7 +5,7 @@ import '../format.dart';
 import '../models.dart';
 import '../ui.dart';
 
-const _cols = ['ต้นงวด', 'รับเข้า', 'ขาย', 'เอาออก', 'ปรับ', 'ปลายงวด'];
+final _cols = ['ต้นงวด', 'รับเข้า', 'ขาย', 'เอาออก', 'ปรับ', 'ปลายงวด'];
 
 /// Monthly stock report: opening, in, out and closing per product.
 class ReportTab extends StatefulWidget {
@@ -45,7 +45,7 @@ class _ReportTabState extends State<ReportTab> {
     return Column(
       children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
           child: PeriodStepper(
@@ -63,7 +63,7 @@ class _ReportTabState extends State<ReportTab> {
           ),
         ),
         Expanded(
-          child: r == null ? const LoadingRows() : RefreshIndicator(color: brand, onRefresh: _load, child: _body(r)),
+          child: r == null ? LoadingRows() : RefreshIndicator(color: brand, onRefresh: _load, child: _body(r)),
         ),
       ],
     );
@@ -78,11 +78,11 @@ class _ReportTabState extends State<ReportTab> {
     final losses = r.where((x) => x.removed > 0).toList()..sort((a, b) => b.removedValue.compareTo(a.removedValue));
     final shown = r.where((x) => !onlyMoved || x.moved).toList();
 
-    Widget stat(String l, String v, {Color tone = ink, bool strong = false}) => Container(
-      decoration: const BoxDecoration(
+    Widget stat(String l, String v, {Color? tone, bool strong = false}) => Container(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: line)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
@@ -91,7 +91,7 @@ class _ReportTabState extends State<ReportTab> {
             child: Text(
               l,
               style: TextStyle(
-                color: strong ? ink : const Color(0xFF475569),
+                color: strong ? ink : inkSoft,
                 fontWeight: strong ? FontWeight.w700 : null,
               ),
             ),
@@ -99,7 +99,7 @@ class _ReportTabState extends State<ReportTab> {
           Text(
             v,
             style: TextStyle(
-              color: tone,
+              color: tone ?? ink,
               fontWeight: FontWeight.w700,
               fontSize: strong ? 18 : 15,
               fontFeatures: tabular,
@@ -115,19 +115,19 @@ class _ReportTabState extends State<ReportTab> {
         stat('รับเข้า (ทุน)', '+${baht(received)}', tone: brand),
         stat('เสีย / หาย / ใช้เอง (ทุน)', '−${baht(removed)}', tone: danger),
         stat('มูลค่าสต็อกปลายเดือน', baht(closing), strong: true),
-        const Padding(
+        Padding(
           padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
           child: Text('มูลค่าต้นและปลายเดือนคิดจากราคาทุนปัจจุบัน', style: TextStyle(fontSize: 12, color: muted)),
         ),
         if (losses.isNotEmpty) ...[
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 18, 16, 6),
             child: Text('ของที่เอาออก (ไม่ใช่การขาย)', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
-          const Divider(),
+          Divider(),
           for (final x in losses) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
                 children: [
                   Expanded(
@@ -135,28 +135,28 @@ class _ReportTabState extends State<ReportTab> {
                       x.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14),
+                      style: TextStyle(fontSize: 14),
                     ),
                   ),
                   Text(
                     '${qty(x.removed)} ${unitLabel(x.unit)} · ',
-                    style: const TextStyle(fontSize: 14, color: Color(0xFF475569), fontFeatures: tabular),
+                    style: TextStyle(fontSize: 14, color: inkSoft, fontFeatures: tabular),
                   ),
                   Text(
                     baht(x.removedValue),
-                    style: const TextStyle(fontSize: 14, color: danger, fontFeatures: tabular),
+                    style: TextStyle(fontSize: 14, color: danger, fontFeatures: tabular),
                   ),
                 ],
               ),
             ),
-            const Divider(),
+            Divider(),
           ],
         ],
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 4, 4),
+          padding: EdgeInsets.fromLTRB(16, 14, 4, 4),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text('เข้า-ออกรายสินค้า', style: TextStyle(fontWeight: FontWeight.w700)),
               ),
               InkWell(
@@ -164,8 +164,8 @@ class _ReportTabState extends State<ReportTab> {
                 child: Row(
                   children: [
                     Checkbox(value: onlyMoved, onChanged: (v) => setState(() => onlyMoved = v ?? true)),
-                    const Text('เฉพาะที่เคลื่อนไหว', style: TextStyle(fontSize: 14, color: Color(0xFF475569))),
-                    const SizedBox(width: 8),
+                    Text('เฉพาะที่เคลื่อนไหว', style: TextStyle(fontSize: 14, color: inkSoft)),
+                    SizedBox(width: 8),
                   ],
                 ),
               ),
@@ -185,7 +185,7 @@ class _ReportTabState extends State<ReportTab> {
                     child: Text(
                       c,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: muted),
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: muted),
                     ),
                   ),
               ],
@@ -216,7 +216,7 @@ class _ReportTabState extends State<ReportTab> {
               children: [
                 TextSpan(
                   text: ' (${unitLabel(x.unit)})${x.isActive ? '' : ' · เลิกขาย'}',
-                  style: const TextStyle(fontWeight: FontWeight.w400, color: faint),
+                  style: TextStyle(fontWeight: FontWeight.w400, color: faint),
                 ),
               ],
             ),
@@ -241,7 +241,7 @@ class _ReportTabState extends State<ReportTab> {
                           : (c == 2 || c == 3) && vals[c] != 0
                           ? danger
                           : c != 5 && vals[c] == 0
-                          ? const Color(0xFFCBD5E1)
+                          ? faint
                           : ink,
                     ),
                   ),

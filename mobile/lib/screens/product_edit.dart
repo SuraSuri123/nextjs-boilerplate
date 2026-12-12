@@ -258,10 +258,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
           ),
           if (!stockEditable) ...[
             const SizedBox(height: 6),
-            const Text('แก้ยอดคงเหลือได้เฉพาะคนที่มีสิทธิ์นับสต็อก', style: TextStyle(fontSize: 13, color: muted)),
+            Text('แก้ยอดคงเหลือได้เฉพาะคนที่มีสิทธิ์นับสต็อก', style: TextStyle(fontSize: 13, color: muted)),
           ] else if (!isNew) ...[
             const SizedBox(height: 6),
-            const Text('แก้ตัวเลขนี้ = บันทึกเป็นการนับสต็อก', style: TextStyle(fontSize: 13, color: muted)),
+            Text('แก้ตัวเลขนี้ = บันทึกเป็นการนับสต็อก', style: TextStyle(fontSize: 13, color: muted)),
           ],
         ],
       ],
@@ -299,14 +299,14 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         ),
         gap,
         if (mode == 'color') ...[
-          const Text('สี', style: TextStyle(fontSize: 13, color: muted)),
+          Text('สี', style: TextStyle(fontSize: 13, color: muted)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               _Swatch(
-                fill: const Color(0xFFF4F4F1),
+                fill: panel,
                 label: 'ไม่มีสี',
                 on: color == null,
                 onTap: () => setState(() => color = null),
@@ -321,7 +321,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             ],
           ),
           gap,
-          const Text('รูปทรง', style: TextStyle(fontSize: 13, color: muted)),
+          Text('รูปทรง', style: TextStyle(fontSize: 13, color: muted)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
@@ -362,7 +362,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(bottom: BorderSide(color: line)),
                 ),
                 padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
@@ -383,7 +383,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       onPressed: busy ? null : save,
                       child: Text(
                         busy ? 'กำลังบันทึก…' : 'บันทึก',
-                        style: const TextStyle(fontSize: 17, color: brand, fontWeight: FontWeight.w700),
+                        style: TextStyle(fontSize: 17, color: brand, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ],
@@ -407,7 +407,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                               child: OutlinedButton(
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: danger,
-                                  side: const BorderSide(color: danger),
+                                  side: BorderSide(color: danger),
                                 ),
                                 onPressed: busy ? null : archive,
                                 child: const Text('ลบสินค้า'),
@@ -438,7 +438,7 @@ class _Section extends StatelessWidget {
     margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
     padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
     decoration: BoxDecoration(
-      color: const Color(0xFFF7F7F4),
+      color: panel,
       border: Border.all(color: line),
     ),
     child: Column(
@@ -447,7 +447,7 @@ class _Section extends StatelessWidget {
         if (title != null) ...[
           Text(
             title!,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: brand),
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: brand),
           ),
           const SizedBox(height: 10),
         ],
@@ -476,7 +476,7 @@ class _Toggle extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                if (hint != null) Text(hint!, style: const TextStyle(fontSize: 13, color: muted)),
+                if (hint != null) Text(hint!, style: TextStyle(fontSize: 13, color: muted)),
               ],
             ),
           ),

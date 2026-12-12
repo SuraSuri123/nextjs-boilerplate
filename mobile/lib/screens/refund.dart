@@ -132,7 +132,7 @@ class _RefundSheetState extends State<RefundSheet> {
     final q = pick[it.id] ?? 0;
     final isKg = it.unit == 'kg';
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: line)),
       ),
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -146,7 +146,7 @@ class _RefundSheetState extends State<RefundSheet> {
                 Text(
                   'ซื้อ ${qty(it.quantity)} ${unitLabel(it.unit)} · ${baht(it.subtotal)}'
                   '${done > 0 ? ' · คืนแล้ว ${qty(done)}' : ''}',
-                  style: const TextStyle(fontSize: 13, color: muted, fontFeatures: tabular),
+                  style: TextStyle(fontSize: 13, color: muted, fontFeatures: tabular),
                 ),
               ],
             ),
@@ -223,7 +223,7 @@ class _RefundSheetState extends State<RefundSheet> {
           Text(
             '${dateTimeLabel(s.date)} · จ่าย ${baht(s.total)}'
             '${s.refunded > 0 ? ' · คืนไปแล้ว ${baht(s.refunded)}' : ''}',
-            style: const TextStyle(color: muted, fontSize: 14, fontFeatures: tabular),
+            style: TextStyle(color: muted, fontSize: 14, fontFeatures: tabular),
           ),
           const SizedBox(height: 6),
           Row(
@@ -252,7 +252,7 @@ class _RefundSheetState extends State<RefundSheet> {
             decoration: const InputDecoration(hintText: 'เหตุผล เช่น ของเสีย หมดอายุ (ไม่บังคับ)', counterText: ''),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'สินค้าที่คืนจะกลับเข้าสต็อก ยอดขายวันนี้จะหักยอดคืนเงินให้เอง',
             style: TextStyle(fontSize: 13, color: muted),
           ),

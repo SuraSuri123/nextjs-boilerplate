@@ -86,14 +86,14 @@ class PhotoPicker extends StatelessWidget {
             children: [
               TextButton(
                 onPressed: busy ? null : () => _pick(ImageSource.camera),
-                child: const Text(
+                child: Text(
                   'ถ่ายรูป',
                   style: TextStyle(color: brand, fontWeight: FontWeight.w600),
                 ),
               ),
               TextButton(
                 onPressed: busy ? null : () => _pick(ImageSource.gallery),
-                child: const Text(
+                child: Text(
                   'เลือกรูป',
                   style: TextStyle(color: brand, fontWeight: FontWeight.w600),
                 ),
@@ -101,7 +101,7 @@ class PhotoPicker extends StatelessWidget {
               if (has)
                 TextButton(
                   onPressed: busy ? null : onRemove,
-                  child: const Text('ลบรูป', style: TextStyle(color: danger)),
+                  child: Text('ลบรูป', style: TextStyle(color: danger)),
                 ),
             ],
           ),

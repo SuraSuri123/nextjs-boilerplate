@@ -28,26 +28,26 @@ class _SummaryScreenState extends State<SummaryScreen> {
     return Column(
       children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
           child: Column(
             children: [
               Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(bottom: BorderSide(color: line)),
                 ),
                 child: TextTabs<_Mode>(
                   expand: true,
                   fontSize: 15,
-                  items: const [(_Mode.day, 'รายวัน'), (_Mode.month, 'รายเดือน'), (_Mode.product, 'รายสินค้า')],
+                  items: [(_Mode.day, 'รายวัน'), (_Mode.month, 'รายเดือน'), (_Mode.product, 'รายสินค้า')],
                   selected: mode,
                   onTap: (m) => setState(() => mode = m),
                 ),
               ),
               if (mode == _Mode.product)
                 TextTabs<bool>(
-                  items: const [(false, 'ทั้งเดือน'), (true, 'วันเดียว')],
+                  items: [(false, 'ทั้งเดือน'), (true, 'วันเดียว')],
                   selected: productByDay,
                   onTap: (v) => setState(() => productByDay = v),
                 ),
@@ -95,14 +95,14 @@ class _Totals extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget row(String l, String v, [Color? tone]) => Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: line)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
           Expanded(
-            child: Text(l, style: const TextStyle(fontSize: 14, color: Color(0xFF475569))),
+            child: Text(l, style: TextStyle(fontSize: 14, color: inkSoft)),
           ),
           Text(
             v,
@@ -115,14 +115,14 @@ class _Totals extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('รายได้ · ${t.bills} บิล', style: const TextStyle(fontSize: 14, color: muted)),
+              Text('รายได้ · ${t.bills} บิล', style: TextStyle(fontSize: 14, color: muted)),
               Text(
                 baht(t.revenue),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 36,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.5,
@@ -132,13 +132,13 @@ class _Totals extends StatelessWidget {
             ],
           ),
         ),
-        const Divider(),
+        Divider(),
         if (t.refunds > 0) row('คืนเงิน', '-${baht(t.refunds)}', danger),
         row('ต้นทุน', baht(t.cost)),
         row('กำไร', baht(t.profit), t.profit < 0 ? danger : brand),
         row(paymentLabels['cash']!, baht(t.cash)),
         row(paymentLabels['transfer']!, baht(t.transfer)),
-        const SizedBox(height: 18),
+        SizedBox(height: 18),
       ],
     );
   }
@@ -152,7 +152,7 @@ class _DayView extends StatefulWidget {
 }
 
 class _DayViewState extends State<_DayView> {
-  SummaryRow totals = const SummaryRow();
+  SummaryRow totals = SummaryRow();
   List<Sale>? sales;
   int? busyId;
 
@@ -196,29 +196,29 @@ class _DayViewState extends State<_DayView> {
       child: ListView(
         children: [
           _Totals(totals),
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Text('รายการขาย', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
-          const Divider(),
+          Divider(),
           if (s == null)
-            const LoadingRows(count: 4, height: 80)
+            LoadingRows(count: 4, height: 80)
           else if (s.isEmpty)
-            const EmptyText('ไม่มีการขายในวันนี้')
+            EmptyText('ไม่มีการขายในวันนี้')
           else
-            for (final x in s) ...[_bill(x), const Divider()],
-          const SizedBox(height: 16),
+            for (final x in s) ...[_bill(x), Divider()],
+          SizedBox(height: 16),
         ],
       ),
     );
   }
 
   Widget _bill(Sale s) {
-    const small = TextStyle(fontSize: 14, color: Color(0xFF334155), fontFeatures: tabular);
+    final small = TextStyle(fontSize: 14, color: inkSoft, fontFeatures: tabular);
     return Opacity(
       opacity: s.fullyRefunded ? 0.6 : 1,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+        padding: EdgeInsets.fromLTRB(16, 10, 16, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -233,11 +233,11 @@ class _DayViewState extends State<_DayView> {
                         if (s.refundLabel != null)
                           TextSpan(
                             text: '  ${s.refundLabel}',
-                            style: const TextStyle(color: danger, fontWeight: FontWeight.w700),
+                            style: TextStyle(color: danger, fontWeight: FontWeight.w700),
                           ),
                       ],
                     ),
-                    style: const TextStyle(fontSize: 14, color: muted),
+                    style: TextStyle(fontSize: 14, color: muted),
                   ),
                 ),
                 Text(
@@ -251,7 +251,7 @@ class _DayViewState extends State<_DayView> {
                 ),
               ],
             ),
-            const SizedBox(height: 2),
+            SizedBox(height: 2),
             for (final it in s.items)
               Row(
                 children: [
@@ -293,9 +293,9 @@ class _DayViewState extends State<_DayView> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
-                  style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36)),
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size(0, 36)),
                   onPressed: busyId == s.id ? null : () => _refund(s),
-                  child: const Text('คืนเงิน', style: TextStyle(color: danger, fontSize: 14)),
+                  child: Text('คืนเงิน', style: TextStyle(color: danger, fontSize: 14)),
                 ),
               ),
           ],
@@ -335,8 +335,8 @@ class _MonthViewState extends State<_MonthView> {
   @override
   Widget build(BuildContext context) {
     final r = rows;
-    final t = SummaryRow.sum(r ?? const []);
-    final max = (r ?? const <SummaryRow>[]).fold(1.0, (m, x) => x.revenue > m ? x.revenue : m);
+    final t = SummaryRow.sum(r ?? []);
+    final max = (r ?? <SummaryRow>[]).fold(1.0, (m, x) => x.revenue > m ? x.revenue : m);
     return RefreshIndicator(
       color: brand,
       onRefresh: _load,
@@ -346,41 +346,41 @@ class _MonthViewState extends State<_MonthView> {
           _Totals(t),
           if (r != null && r.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text(
                 'เฉลี่ยต่อวันที่ขาย ${baht(t.revenue / r.length)} · กำไร ${baht(t.profit / r.length)}',
-                style: const TextStyle(fontSize: 14, color: muted),
+                style: TextStyle(fontSize: 14, color: muted),
               ),
             ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Text('แยกตามวัน', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
-          const Divider(),
+          Divider(),
           if (r == null)
-            const LoadingRows()
+            LoadingRows()
           else if (r.isEmpty)
-            const EmptyText('ไม่มีการขายในเดือนนี้')
+            EmptyText('ไม่มีการขายในเดือนนี้')
           else
             for (final x in r.reversed) ...[
               InkWell(
                 onTap: () => widget.onPickDay(x.period),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   child: Column(
                     children: [
                       Row(
                         children: [
                           Expanded(
-                            child: Text(dayLabel(x.period), style: const TextStyle(fontWeight: FontWeight.w600)),
+                            child: Text(dayLabel(x.period), style: TextStyle(fontWeight: FontWeight.w600)),
                           ),
                           Text(
                             baht(x.revenue),
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
+                            style: TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      SizedBox(height: 4),
                       Row(
                         children: [
                           Expanded(
@@ -392,10 +392,10 @@ class _MonthViewState extends State<_MonthView> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          SizedBox(width: 8),
                           Text(
                             '${x.bills} บิล · กำไร ${baht(x.profit)}',
-                            style: const TextStyle(fontSize: 12, color: muted, fontFeatures: tabular),
+                            style: TextStyle(fontSize: 12, color: muted, fontFeatures: tabular),
                           ),
                         ],
                       ),
@@ -403,9 +403,9 @@ class _MonthViewState extends State<_MonthView> {
                   ),
                 ),
               ),
-              const Divider(),
+              Divider(),
             ],
-          const SizedBox(height: 16),
+          SizedBox(height: 16),
         ],
       ),
     );
@@ -450,11 +450,11 @@ class _ProductSalesState extends State<_ProductSales> {
   @override
   Widget build(BuildContext context) {
     final r = rows == null ? null : ([...rows!]..sort((a, b) => _key(b).compareTo(_key(a))));
-    final revenue = (r ?? const <ProductSalesRow>[]).fold(0.0, (s, x) => s + x.revenue);
-    final profit = (r ?? const <ProductSalesRow>[]).fold(0.0, (s, x) => s + x.profit);
+    final revenue = (r ?? <ProductSalesRow>[]).fold(0.0, (s, x) => s + x.revenue);
+    final profit = (r ?? <ProductSalesRow>[]).fold(0.0, (s, x) => s + x.profit);
     final margin = revenue > 0 ? (profit / revenue * 100).round() : 0;
     double bar(ProductSalesRow x) => sort == _PSort.profit ? x.profit : x.revenue;
-    final max = (r ?? const <ProductSalesRow>[]).fold(1.0, (m, x) => bar(x) > m ? bar(x) : m);
+    final max = (r ?? <ProductSalesRow>[]).fold(1.0, (m, x) => bar(x) > m ? bar(x) : m);
 
     return RefreshIndicator(
       color: brand,
@@ -463,14 +463,14 @@ class _ProductSalesState extends State<_ProductSales> {
         children: [
           if (error != null) ErrorLine('โหลดไม่สำเร็จ: $error'),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('ขายได้ · ${r?.length ?? 0} สินค้า', style: const TextStyle(fontSize: 14, color: muted)),
+                Text('ขายได้ · ${r?.length ?? 0} สินค้า', style: TextStyle(fontSize: 14, color: muted)),
                 Text(
                   baht(revenue),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 36,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.5,
@@ -488,23 +488,23 @@ class _ProductSalesState extends State<_ProductSales> {
                       TextSpan(text: ' ($margin%)'),
                     ],
                   ),
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF475569), fontFeatures: tabular),
+                  style: TextStyle(fontSize: 14, color: inkSoft, fontFeatures: tabular),
                 ),
               ],
             ),
           ),
           Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: line)),
             ),
             child: TextTabs<_PSort>(
-              items: const [(_PSort.revenue, 'ขายได้มาก'), (_PSort.profit, 'กำไรมาก'), (_PSort.quantity, 'จำนวนมาก')],
+              items: [(_PSort.revenue, 'ขายได้มาก'), (_PSort.profit, 'กำไรมาก'), (_PSort.quantity, 'จำนวนมาก')],
               selected: sort,
               onTap: (s) => setState(() => sort = s),
             ),
           ),
           if (r == null)
-            const LoadingRows()
+            LoadingRows()
           else if (r.isEmpty)
             const EmptyText('ไม่มีการขายในช่วงนี้')
           else
@@ -518,7 +518,7 @@ class _ProductSalesState extends State<_ProductSales> {
                       width: 24,
                       child: Text(
                         '${k + 1}',
-                        style: const TextStyle(fontSize: 14, color: faint, fontFeatures: tabular),
+                        style: TextStyle(fontSize: 14, color: faint, fontFeatures: tabular),
                       ),
                     ),
                     Expanded(
@@ -537,7 +537,7 @@ class _ProductSalesState extends State<_ProductSales> {
                               ),
                               Text(
                                 baht(r[k].revenue),
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
+                                style: TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabular),
                               ),
                             ],
                           ),
@@ -546,7 +546,7 @@ class _ProductSalesState extends State<_ProductSales> {
                               Expanded(
                                 child: Text(
                                   '${qty(r[k].quantity)} ${unitLabel(r[k].unit)} · ${r[k].bills} บิล',
-                                  style: const TextStyle(fontSize: 14, color: muted),
+                                  style: TextStyle(fontSize: 14, color: muted),
                                 ),
                               ),
                               Text(

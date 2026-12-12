@@ -61,7 +61,7 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             const Text('สต็อกร้าน', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
-            const Text('เข้าสู่ระบบ', style: TextStyle(color: muted)),
+            Text('เข้าสู่ระบบ', style: TextStyle(color: muted)),
             const SizedBox(height: 32),
             Labeled(
               'ชื่อผู้ใช้',
@@ -89,16 +89,16 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.only(left: 10),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(left: BorderSide(color: danger, width: 2)),
                 ),
-                child: Text(error!, style: const TextStyle(color: danger)),
+                child: Text(error!, style: TextStyle(color: danger)),
               ),
             ],
             const SizedBox(height: 24),
             FilledButton(onPressed: busy ? null : submit, child: Text(busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ')),
             const SizedBox(height: 16),
-            const Text('ลืม PIN ให้เจ้าของร้านตั้งใหม่ในเว็บหลังบ้าน', style: TextStyle(fontSize: 13, color: muted)),
+            Text('ลืม PIN ให้เจ้าของร้านตั้งใหม่ในเว็บหลังบ้าน', style: TextStyle(fontSize: 13, color: muted)),
           ],
         ),
       ),

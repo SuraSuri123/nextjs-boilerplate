@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dart:async';
@@ -6,6 +5,7 @@ import 'dart:async';
 import 'api.dart';
 import 'outbox.dart';
 import 'layout.dart';
+import 'looks.dart';
 import 'shift.dart';
 import 'screens/login.dart';
 import 'screens/sell.dart';
@@ -15,14 +15,7 @@ import 'ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.white,
-      statusBarIconBrightness: Brightness.dark,
-      systemNavigationBarColor: Colors.white,
-      systemNavigationBarIconBrightness: Brightness.dark,
-    ),
-  );
+  await Looks.instance.init();
   final configured = supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty;
   if (configured) {
     await initAuth();
@@ -30,9 +23,35 @@ Future<void> main() async {
   runApp(StockApp(configured: configured));
 }
 
-class StockApp extends StatelessWidget {
+class StockApp extends StatefulWidget {
   final bool configured;
   const StockApp({super.key, required this.configured});
+  @override
+  State<StockApp> createState() => _StockAppState();
+}
+
+class _StockAppState extends State<StockApp> {
+  bool get configured => widget.configured;
+
+  @override
+  void initState() {
+    super.initState();
+    Looks.instance.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    Looks.instance.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    setState(() {});
+    // after this frame the theme is new; redraw the screens that read colours directly
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) redrawAll(context);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,7 +189,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       children: [
         SellScreen(store: store),
         visited.contains(1) ? Readable(child: StockSection(store: store)) : const SizedBox(),
-        visited.contains(2) && me!.canViewReports ? const Readable(child: SummaryScreen()) : const SizedBox(),
+        visited.contains(2) && me!.canViewReports ? Readable(child: SummaryScreen()) : const SizedBox(),
       ],
     );
     // Tablets and phones on their side: tabs down the left, so the screen's
@@ -182,7 +201,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             children: [
               Container(
                 width: 88,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(right: BorderSide(color: line)),
                 ),
                 // Scrolls when short (a phone on its side with the keyboard up).
@@ -212,8 +231,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     return Scaffold(
       body: SafeArea(bottom: false, child: pages),
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
+        decoration: BoxDecoration(
+          color: paper,
           border: Border(top: BorderSide(color: line)),
         ),
         child: SafeArea(
@@ -241,12 +260,30 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         context,
         (c) => SheetFrame(
           title: me!.displayName,
-          body: Text(
-            '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
-            style: const TextStyle(color: muted),
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
+                style: TextStyle(color: muted),
+              ),
+              const SizedBox(height: 18),
+              const Text('หน้าจอ', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              ListenableBuilder(
+                listenable: Looks.instance,
+                builder: (_, _) => ChoiceGrid<String>(
+                  columns: 3,
+                  items: [for (final e in lookLabels.entries) (e.key, e.value)],
+                  selected: Looks.instance.choice,
+                  color: brand,
+                  onTap: Looks.instance.choose,
+                ),
+              ),
+            ],
           ),
           footer: Outbox.instance.pending.isNotEmpty || Outbox.instance.salesInFlight > 0
-              ? const Text(
+              ? Text(
                   'ยังมีรายการรอส่งเข้าระบบ ต่อเน็ตให้ส่งครบก่อนจึงออกจากระบบได้',
                   style: TextStyle(color: danger),
                 )
@@ -268,7 +305,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               me!.displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, color: muted, fontWeight: FontWeight.w500),
+              style: TextStyle(fontSize: 15, color: muted, fontWeight: FontWeight.w500),
             ),
           ),
         ],

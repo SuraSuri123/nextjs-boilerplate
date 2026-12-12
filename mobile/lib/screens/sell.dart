@@ -14,11 +14,11 @@ import '../ui.dart';
 import 'receipt.dart';
 import 'shift_sheet.dart';
 
-const _cartKey = 'stock_cart_v1';
+final _cartKey = 'stock_cart_v1';
 
 /// How the customer pays, as the cart showed it when save was pressed.
 typedef _Pay = ({String pay, double discount, double total, double cashPart, double? got});
-const _all = 'ทั้งหมด';
+final _all = 'ทั้งหมด';
 
 double _step(Product p) => p.isKg ? 0.1 : 1;
 double _roundQty(Product p, double v) => p.isKg ? (v * 1000).round() / 1000 : v.roundToDouble();
@@ -242,8 +242,8 @@ class _SellScreenState extends State<SellScreen> {
       final ob = Outbox.instance;
       Sale sale;
       try {
-        if (ob.pending.isNotEmpty) throw const _KeepOnPhone();
-        sale = await sendSale(payload).timeout(const Duration(seconds: 8));
+        if (ob.pending.isNotEmpty) throw _KeepOnPhone();
+        sale = await sendSale(payload).timeout(Duration(seconds: 8));
         ob.online = true;
       } catch (e) {
         if (Outbox.isRefusal(e)) {
@@ -324,7 +324,7 @@ class _SellScreenState extends State<SellScreen> {
               Expanded(child: _products(cats, q, shown, products, panel: true)),
               Container(
                 width: (box.maxWidth * 0.38).clamp(340.0, 440.0),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(left: BorderSide(color: line)),
                 ),
                 child: _CartSheet(
@@ -362,14 +362,14 @@ class _SellScreenState extends State<SellScreen> {
         return Column(
           children: [
             Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: line)),
               ),
               child: Column(
                 children: [
                   if (!short) _statusBar(),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: EdgeInsets.symmetric(horizontal: 16),
                     child: TextField(
                       controller: search,
                       onChanged: (_) => setState(() {}),
@@ -379,13 +379,13 @@ class _SellScreenState extends State<SellScreen> {
                             ? null
                             : TextButton(
                                 onPressed: () => setState(search.clear),
-                                child: const Text('ล้าง', style: TextStyle(color: muted)),
+                                child: Text('ล้าง', style: TextStyle(color: muted)),
                               ),
                       ),
                     ),
                   ),
                   if (short)
-                    const SizedBox(height: 4)
+                    SizedBox(height: 4)
                   else if (cats.length > 2 && q.isEmpty)
                     TextTabs<String>(
                       items: [for (final c in cats) (c, c)],
@@ -394,7 +394,7 @@ class _SellScreenState extends State<SellScreen> {
                       fontSize: 15,
                     )
                   else
-                    const SizedBox(height: 8),
+                    SizedBox(height: 8),
                 ],
               ),
             ),
@@ -403,7 +403,7 @@ class _SellScreenState extends State<SellScreen> {
                 color: brand,
                 onRefresh: store.refresh,
                 child: store.loading
-                    ? ListView(children: const [LoadingRows()])
+                    ? ListView(children: [LoadingRows()])
                     : shown.isEmpty
                     ? ListView(
                         children: [
@@ -416,7 +416,7 @@ class _SellScreenState extends State<SellScreen> {
                           if (store.error != null)
                             SliverToBoxAdapter(child: ErrorLine('โหลดสินค้าไม่สำเร็จ: ${store.error}')),
                           SliverPadding(
-                            padding: const EdgeInsets.only(bottom: 16),
+                            padding: EdgeInsets.only(bottom: 16),
                             sliver: SliverGrid(
                               // Bigger buttons on tablets, where there is room.
                               gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
@@ -447,13 +447,13 @@ class _SellScreenState extends State<SellScreen> {
   /// Phones: the cart is one bar under the products; tap it to pay.
   Widget _cartBar(double count) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Material(
         color: brand,
         child: InkWell(
           onTap: _openCart,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
             child: Row(
               children: [
                 Expanded(
@@ -461,7 +461,7 @@ class _SellScreenState extends State<SellScreen> {
                     'ตะกร้า ${qty(count)} ชิ้น',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16),
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16),
                   ),
                 ),
                 // A big total on a narrow phone shrinks rather than spill over.
@@ -472,7 +472,7 @@ class _SellScreenState extends State<SellScreen> {
                     alignment: Alignment.centerRight,
                     child: Text(
                       'ชำระเงิน ${baht(subtotal)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                         fontSize: 18,
@@ -495,13 +495,13 @@ extension on _SellScreenState {
   Widget _statusBar() {
     final ob = Outbox.instance;
     final shift = ShiftStore.instance;
-    const link = TextStyle(color: brand, fontWeight: FontWeight.w600, fontSize: 14);
+    final link = TextStyle(color: brand, fontWeight: FontWeight.w600, fontSize: 14);
     return Column(
       children: [
         if (ob.pending.isNotEmpty || ob.failed.isNotEmpty)
           Container(
-            color: const Color(0xFFFFF7E6),
-            padding: const EdgeInsets.only(left: 16, right: 4),
+            color: warnSoft,
+            padding: EdgeInsets.only(left: 16, right: 4),
             child: Row(
               children: [
                 Expanded(
@@ -512,37 +512,39 @@ extension on _SellScreenState {
                             '${ob.sending ? ' · กำลังส่ง…' : ''}',
                       if (ob.failed.isNotEmpty) 'ส่งไม่ได้ ${ob.failed.length}',
                     ].join(' · '),
-                    style: const TextStyle(fontSize: 14, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
+                    style: TextStyle(fontSize: 14, color: warnInk, fontWeight: FontWeight.w600),
                   ),
                 ),
                 if (ob.failed.isNotEmpty)
                   TextButton(
-                    onPressed: () => openSheet<void>(context, (_) => const FailedSheet()),
-                    child: const Text('ดู', style: link),
+                    onPressed: () => openSheet<void>(context, (_) => FailedSheet()),
+                    child: Text('ดู', style: link),
                   ),
                 if (ob.pending.isNotEmpty)
                   TextButton(
                     onPressed: ob.sending ? null : ob.send,
-                    child: const Text('ส่งเลย', style: link),
+                    child: Text('ส่งเลย', style: link),
                   ),
               ],
             ),
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+          padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Row(
             children: [
-              TextButton(
-                onPressed: saving.value ? null : () => openSheet<void>(context, (_) => const ShiftSheet()),
-                child: Text(
-                  shift.isOpen ? 'กะเปิดตั้งแต่ ${timeLabel(shift.current!['opened_at'] as String)}' : 'เปิดกะ',
-                  style: link,
+              Expanded(
+                child: _topButton(
+                  shift.isOpen ? 'กะเปิด ${timeLabel(shift.current!['opened_at'] as String)}' : 'เปิดกะ',
+                  saving.value ? null : () => openSheet<void>(context, (_) => ShiftSheet()),
+                  strong: !shift.isOpen,
                 ),
               ),
-              const Spacer(),
-              TextButton(
-                onPressed: saving.value ? null : () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
-                child: const Text('บิลวันนี้', style: link),
+              SizedBox(width: 8),
+              Expanded(
+                child: _topButton(
+                  'ใบเสร็จวันนี้',
+                  saving.value ? null : () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
+                ),
               ),
             ],
           ),
@@ -551,6 +553,19 @@ extension on _SellScreenState {
     );
   }
 }
+
+/// A plain framed button for the bar above the products.
+Widget _topButton(String label, VoidCallback? onTap, {bool strong = false}) => OutlinedButton(
+  onPressed: onTap,
+  style: OutlinedButton.styleFrom(
+    minimumSize: const Size(0, 42),
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    foregroundColor: brand,
+    side: BorderSide(color: strong ? brand : line, width: strong ? 2 : 1),
+    textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+  ),
+  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+);
 
 /// One product button: photo (or the first letters of its name), name, price.
 /// The amount already in the cart sits in the corner.
@@ -571,8 +586,8 @@ class _ProductTile extends StatelessWidget {
       onLongPress: onHold,
       child: Container(
         decoration: BoxDecoration(
-          color: picked ? brandSoft : Colors.white,
-          border: const Border(
+          color: picked ? brandSoft : paper,
+          border: Border(
             right: BorderSide(color: line),
             bottom: BorderSide(color: line),
           ),
@@ -613,7 +628,7 @@ class _ProductTile extends StatelessWidget {
                           child: Text(
                             qty(inCart!),
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
@@ -652,7 +667,7 @@ class _ProductTile extends StatelessWidget {
               ),
               Text(
                 p.isKg ? '${baht(p.price)}/กก.' : baht(p.price),
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, fontFeatures: tabular),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, fontFeatures: tabular),
               ),
             ],
           ),
@@ -732,7 +747,7 @@ class _CartSheetState extends State<_CartSheet> {
     Widget sumRow(String l, String v, {TextStyle? style}) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: DefaultTextStyle.merge(
-        style: (style ?? const TextStyle(color: muted)).copyWith(fontFeatures: tabular),
+        style: (style ?? TextStyle(color: muted)).copyWith(fontFeatures: tabular),
         child: Row(children: [Text(l), const Spacer(), Text(v)]),
       ),
     );
@@ -755,7 +770,7 @@ class _CartSheetState extends State<_CartSheet> {
         action: widget.panel && widget.onClear != null
             ? TextButton(
                 onPressed: saving ? null : widget.onClear,
-                child: const Text('ล้าง', style: TextStyle(color: muted)),
+                child: Text('ล้าง', style: TextStyle(color: muted)),
               )
             : null,
         footer: FilledButton(
@@ -785,7 +800,7 @@ class _CartSheetState extends State<_CartSheet> {
                               ),
                               Text(
                                 '${baht(p.price)}/${p.unitText} · รวม ${baht(lineTotal(p.price, q))}',
-                                style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
+                                style: TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
                               ),
                             ],
                           ),
@@ -797,7 +812,7 @@ class _CartSheetState extends State<_CartSheet> {
                                   widget.onQty(p, q - _step(p));
                                   setState(() {});
                                 },
-                          icon: const Glyph('−', size: 26, color: brand),
+                          icon: Glyph('−', size: 26, color: brand),
                           tooltip: 'ลด',
                         ),
                         ConstrainedBox(
@@ -805,7 +820,7 @@ class _CartSheetState extends State<_CartSheet> {
                           child: Text(
                             qty(q),
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, fontFeatures: tabular),
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, fontFeatures: tabular),
                           ),
                         ),
                         IconButton(
@@ -815,7 +830,7 @@ class _CartSheetState extends State<_CartSheet> {
                                   widget.onQty(p, q + _step(p));
                                   setState(() {});
                                 },
-                          icon: const Glyph('+', size: 26, color: brand),
+                          icon: Glyph('+', size: 26, color: brand),
                           tooltip: 'เพิ่ม',
                         ),
                       ],
@@ -870,7 +885,7 @@ class _CartSheetState extends State<_CartSheet> {
                               minimumSize: const Size(64, 44),
                             ),
                             onPressed: saving ? null : () => setState(() => received.text = qty(v)),
-                            child: Text(v == cashPart ? 'พอดี' : qty(v), style: const TextStyle(fontFeatures: tabular)),
+                            child: Text(v == cashPart ? 'พอดี' : qty(v), style: TextStyle(fontFeatures: tabular)),
                           ),
                       ],
                     ),
@@ -878,7 +893,7 @@ class _CartSheetState extends State<_CartSheet> {
                   ],
                   Container(
                     padding: const EdgeInsets.only(top: 10),
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       border: Border(top: BorderSide(color: ink, width: 2)),
                     ),
                     child: Column(
@@ -888,7 +903,7 @@ class _CartSheetState extends State<_CartSheet> {
                         sumRow(
                           'ยอดสุทธิ',
                           baht(total),
-                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ink),
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ink),
                         ),
                         if (change != null)
                           sumRow(
@@ -944,7 +959,7 @@ class _AmountSheetState extends State<_AmountSheet> {
         children: [
           Text(
             p.trackStock ? '${baht(p.price)}/${p.unitText} · เหลือ ${qty(p.stock)} ${p.unitText}' : '${baht(p.price)}/${p.unitText}',
-            style: const TextStyle(color: muted, fontSize: 14),
+            style: TextStyle(color: muted, fontSize: 14),
           ),
           const SizedBox(height: 10),
           NumField(
@@ -963,7 +978,7 @@ class _AmountSheetState extends State<_AmountSheet> {
                     padding: EdgeInsets.only(left: w == presets.first ? 0 : 6),
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: line),
+                        side: BorderSide(color: line),
                         minimumSize: const Size(0, 44),
                       ),
                       onPressed: () => setState(() => c.text = qty(w)),
