@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stock_app/screens/receipt.dart';
+import 'package:stock_app/bills.dart';
 
 void main() {
   test('a bill kept on the phone adds up like the database', () {

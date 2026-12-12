@@ -117,6 +117,9 @@ String monthLabel(String ym) {
 DateTime _toThai(String iso) => DateTime.parse(iso).toUtc().add(_thaiOffset);
 
 /// "14:05"
+/// Thai day (yyyy-mm-dd) of a moment given as ISO text.
+String thaiDayOf(String iso) => _ymd(_toThai(iso));
+
 String timeLabel(String iso) {
   final d = _toThai(iso);
   return '${_pad(d.hour)}:${_pad(d.minute)}';

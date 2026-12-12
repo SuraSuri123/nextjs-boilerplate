@@ -9,10 +9,12 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'format.dart';
+import 'local_copies.dart';
 import 'models.dart';
 import 'net.dart';
 
-export 'net.dart' show supabaseUrl, supabaseKey, sessionEnded, initAuth;
+export 'net.dart' show supabaseUrl, supabaseKey, sessionEnded, initAuth, netOnline, sessionUserId, isConnectionError;
 
 /// Page on our website that shows the Cloudflare Turnstile bot check and hands
 /// the token back to the app. Empty = sign in without it.
@@ -24,6 +26,7 @@ const _bucket = 'product-images';
 const _productCache = 'stock_products_v1';
 const _deviceTagKey = 'device_tag';
 const _receiptSeqKey = 'receipt_seq';
+const _profileKey = 'profile_v1';
 
 List<Map<String, dynamic>> _rows(Object? data) => ((data as List?) ?? const []).cast<Map<String, dynamic>>();
 
@@ -50,8 +53,31 @@ bool get signedIn => hasSession;
 Future<Profile?> loadProfile() async {
   final r = await rpc('my_profile');
   me = r is Map<String, dynamic> ? Profile.fromJson(r) : null;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (me != null) {
+      await prefs.setString(_profileKey, jsonEncode(r));
+    } else {
+      await prefs.remove(_profileKey);
+    }
+  } catch (_) {}
   if (me != null) unawaited(registerDevice());
   return me;
+}
+
+/// The profile loaded last time on this phone, so the app opens without
+/// internet. Only for the account whose session is saved here.
+Future<Profile?> savedProfile() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_profileKey);
+    if (raw == null) return null;
+    final p = Profile.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    if (p.userId != sessionUserId) return null;
+    return me = p;
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<Profile> signIn(String login, String pin, {String? captchaToken}) async {
@@ -76,10 +102,14 @@ Future<Profile> signIn(String login, String pin, {String? captchaToken}) async {
 }
 
 Future<void> signOut() async {
+  final user = me?.userId ?? sessionUserId;
   me = null;
   try {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_productCache);
+    await prefs.remove(_profileKey);
+    LocalCopies.instance.close();
+    if (user != null) await LocalCopies.instance.forget(user);
   } catch (_) {}
   await signOutSession();
 }
@@ -114,7 +144,9 @@ class ProductStore extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_productCache, jsonEncode(products.map((p) => p.toJson()).toList()));
     } catch (e) {
-      error = errorText(e);
+      // Without internet the copy on the phone is what we have; the offline
+      // band already says so. Other errors (and an empty copy) are shown.
+      error = isConnectionError(e) && products.isNotEmpty ? null : errorText(e);
     } finally {
       loading = false;
       notifyListeners();
@@ -259,15 +291,53 @@ Future<Sale> checkoutSale({
 }
 
 /// Sends one bill (see checkout_sale in schema.sql). Throws on failure.
+/// The saved bill is also kept on this phone (see [keepBill]).
 Future<Sale> sendSale(Map<String, dynamic> sale) async {
-  final r = await rpc('checkout_sale', {'p_sale': sale});
-  return Sale.fromJson((r as Map).cast<String, dynamic>());
+  final r = (await rpc('checkout_sale', {'p_sale': sale}) as Map).cast<String, dynamic>();
+  keepBill(r);
+  return Sale.fromJson(r);
 }
 
-/// Today's (or another Thai day's) bills as receipts, newest first. For reprinting.
-Future<List<Sale>> receiptsOfDay(String day) async {
-  final data = await rpc('receipts_of_day', {'p_day': day});
-  return _rows(data).map(Sale.fromJson).toList();
+/// Keeps a bill this phone made (receipt JSON) for the offline lists.
+void keepBill(Map<String, dynamic> receipt) {
+  final at = receipt['sale_date'] as String?;
+  LocalCopies.instance.keepBill(
+    receipt,
+    day: at == null ? todayTH() : thaiDayOf(at),
+    oldestDay: addDays(todayTH(), 1 - LocalCopies.journalDays),
+  );
+}
+
+/// A list from the database. [savedAt] is set when the internet was gone and
+/// this is the copy kept on the phone from that time.
+class Fetched<T> {
+  final List<T> rows;
+  final DateTime? savedAt;
+  const Fetched(this.rows, [this.savedAt]);
+  bool get fromPhone => savedAt != null;
+}
+
+/// Calls [fn]; keeps the answer on the phone under [key]. Without internet,
+/// gives the kept answer instead (or throws when there is none).
+Future<Fetched<Map<String, dynamic>>> _cached(String key, String fn, Map<String, Object?> params) async {
+  try {
+    final data = await rpc(fn, params);
+    unawaited(LocalCopies.instance.put(key, data));
+    return Fetched(_rows(data));
+  } catch (e) {
+    if (!isConnectionError(e)) rethrow;
+    final s = await LocalCopies.instance.get(key);
+    if (s == null) rethrow;
+    return Fetched(_rows(s.data), s.at);
+  }
+}
+
+/// One Thai day's bills as receipts, newest first (for reprinting). Without
+/// internet: the copy kept on the phone. Bills this phone made are added in
+/// [mergeOwnBills].
+Future<Fetched<Sale>> receiptsOfDay(String day) async {
+  final f = await _cached('receipts_$day', 'receipts_of_day', {'p_day': day});
+  return Fetched(f.rows.map(Sale.fromJson).toList(), f.savedAt);
 }
 
 /// The shop's name and receipt text (owner only; set on the website too).
@@ -296,35 +366,44 @@ Future<Sale> refundSale({
       'shift_id': ?shiftId,
     },
   });
-  return Sale.fromJson(r as Map<String, dynamic>);
+  final j = (r as Map).cast<String, dynamic>();
+  keepBill(j);
+  return Sale.fromJson(j);
 }
 
 /// Sales of one Thai day, newest first.
-Future<List<Sale>> salesOfDay(String day) async {
-  final data = await rpc('sales_of_day', {'p_day': day});
-  return _rows(data).map(Sale.fromJson).toList();
+Future<Fetched<Sale>> salesOfDay(String day) async {
+  final f = await _cached('sales_$day', 'sales_of_day', {'p_day': day});
+  return Fetched(f.rows.map(Sale.fromJson).toList(), f.savedAt);
 }
 
-Future<List<SummaryRow>> incomeSummary(String from, String to, String group) async {
-  final data = await rpc('income_summary', {'p_from': from, 'p_to': to, 'p_group': group});
-  return _rows(data).map(SummaryRow.fromJson).toList();
+Future<Fetched<SummaryRow>> incomeSummary(String from, String to, String group) async {
+  final f = await _cached('income_${from}_${to}_$group', 'income_summary', {
+    'p_from': from,
+    'p_to': to,
+    'p_group': group,
+  });
+  return Fetched(f.rows.map(SummaryRow.fromJson).toList(), f.savedAt);
 }
 
 /// Stock movements, newest first. Dates are Thai days, inclusive.
-Future<List<StockMove>> listMoves(String from, String to, {List<String>? reasons, int limit = 300}) async {
-  final data = await rpc('list_moves', {
+Future<Fetched<StockMove>> listMoves(String from, String to, {List<String>? reasons, int limit = 300}) async {
+  final rs = (reasons == null || reasons.isEmpty) ? null : reasons;
+  final f = await _cached('moves_${from}_${to}_${rs?.join('.') ?? 'all'}', 'list_moves', {
     'p_from': from,
     'p_to': to,
     'p_product_id': null,
-    'p_reasons': (reasons == null || reasons.isEmpty) ? null : reasons,
+    'p_reasons': rs,
     'p_limit': limit,
   });
-  return _rows(data).map(StockMove.fromJson).toList();
+  return Fetched(f.rows.map(StockMove.fromJson).toList(), f.savedAt);
 }
 
-Future<List<StockMove>> productMoves(int productId, {int limit = 50}) async {
+/// One product's history. Not kept on the phone (there would be one copy per
+/// product, pushing out the day's bills); sales not sent yet are added on screen.
+Future<Fetched<StockMove>> productMoves(int productId, {int limit = 50}) async {
   final data = await rpc('product_moves', {'p_product_id': productId, 'p_limit': limit});
-  return _rows(data).map(StockMove.fromJson).toList();
+  return Fetched(_rows(data).map(StockMove.fromJson).toList());
 }
 
 Future<List<StockReportRow>> stockReport(String from, String to) async {

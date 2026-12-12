@@ -34,7 +34,7 @@ function watch(page, where) {
   });
   page.on('requestfailed', (r) => {
     // Leaving a page cancels its calls (ERR_ABORTED); photos are not checked.
-    if (!r.url().startsWith(API) || r.url().includes('/storage/')) return;
+    if (!r.url().startsWith(API) || r.url().includes('/storage/') || page.offline) return;
     if ((r.failure()?.errorText ?? '').includes('ERR_ABORTED')) return;
     problems.push(`${where}: no answer from ${new URL(r.url()).pathname}`);
   });
@@ -166,6 +166,56 @@ if (APP) {
     await page.mouse.wheel(0, 2000);
     await page.waitForTimeout(800);
     await page.screenshot({ path: `${out}/app-${size.name}-5b-product-end.png` });
+
+    // Receipts (v10): today's bills; on a wide screen the receipt beside them.
+    const semantics = async () => {
+      await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
+      await page.waitForTimeout(500);
+    };
+    await page.reload();
+    await page.waitForTimeout(5000);
+    await semantics();
+    await page.getByRole('button', { name: 'ใบเสร็จ', exact: true }).click();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/app-${size.name}-6-receipts.png` });
+
+    // No internet: every call to the database fails. One bill was sold on
+    // this phone meanwhile and waits to be sent. The app opens from what it
+    // kept, shows the bill as not synced, and sends it once the internet is back.
+    page.offline = true;
+    await ctx.route(`${API}/**`, (r) => r.abort('internetdisconnected'));
+    await page.evaluate((owner) => {
+      const read = (k) => JSON.parse(JSON.parse(localStorage.getItem('flutter.' + k)));
+      const p = read('stock_products_v1').find((x) => x.unit !== 'kg' && x.track_stock !== false && x.stock_quantity > 1);
+      const tag = JSON.parse(localStorage.getItem('flutter.device_tag'));
+      const sale = {
+        items: [{ product_id: p.product_id, quantity: 1, unit_price: p.price, name: p.name, unit: p.unit }],
+        pay: 'cash',
+        discount: 0,
+        client_id: crypto.randomUUID(),
+        receipt_no: `${tag}-000901`,
+        sold_at: new Date().toISOString(),
+        offline: true,
+      };
+      const box = { pending: [{ kind: 'sale', payload: sale, at: sale.sold_at }], failed: [] };
+      localStorage.setItem(`flutter.outbox_v1_${owner}`, JSON.stringify(JSON.stringify(box)));
+    }, OWNER);
+    await page.reload();
+    await page.waitForTimeout(5000);
+    await page.screenshot({ path: `${out}/app-${size.name}-7-offline-sell.png` });
+    await semantics();
+    await page.getByRole('button', { name: 'ใบเสร็จ', exact: true }).click();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/app-${size.name}-8-offline-receipts.png` });
+    if (!(await page.getByText('ยังไม่ซิงค์').count())) problems.push(`app ${size.name}: offline bill not on the receipts page`);
+    if (size.look === 'light' && (size.name === 'phone' || size.name === 'tablet-landscape')) {
+      // Back online: within 15 seconds the bill goes to the database.
+      await ctx.unroute(`${API}/**`);
+      page.offline = false;
+      await page.waitForTimeout(18000);
+      await page.screenshot({ path: `${out}/app-${size.name}-9-synced.png` });
+      if (await page.getByText('ยังไม่ซิงค์').count()) problems.push(`app ${size.name}: bill still not synced online`);
+    }
     reached();
     await ctx.close();
   }

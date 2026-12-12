@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../bills.dart';
 import '../format.dart';
 import '../layout.dart';
 import '../models.dart';
@@ -227,6 +228,7 @@ class _SellScreenState extends State<SellScreen> {
               'name': p.name,
               'unit': p.unit,
               'vat_exempt': p.vatExempt,
+              'track_stock': p.trackStock,
             },
         ],
         'pay': f.pay,
@@ -252,10 +254,12 @@ class _SellScreenState extends State<SellScreen> {
           if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
           return;
         }
-        if (e is! _KeepOnPhone) ob.online = false;
+        if (isConnectionError(e)) ob.online = false;
         final offline = {...payload, 'offline': true};
         await ob.add('sale', offline);
-        sale = localSale(offline);
+        final receipt = localSaleJson(offline);
+        keepBill(receipt);
+        sale = Sale.fromJson(receipt);
       }
       await _afterSale(sale, sold);
     } catch (e) {
@@ -508,7 +512,7 @@ extension on _SellScreenState {
                   child: Text(
                     [
                       if (ob.pending.isNotEmpty)
-                        'รอส่ง ${ob.pending.length} รายการ${ob.online ? '' : ' · ไม่มีเน็ต'}'
+                        'รอส่ง ${ob.pending.length} รายการ'
                             '${ob.sending ? ' · กำลังส่ง…' : ''}',
                       if (ob.failed.isNotEmpty) 'ส่งไม่ได้ ${ob.failed.length}',
                     ].join(' · '),
@@ -542,8 +546,8 @@ extension on _SellScreenState {
               SizedBox(width: 8),
               Expanded(
                 child: _topButton(
-                  'ใบเสร็จวันนี้',
-                  saving.value ? null : () => openSheet<void>(context, (_) => const TodayReceiptsSheet()),
+                  'ใบเสร็จ',
+                  saving.value ? null : () => openReceipts(context),
                 ),
               ),
             ],
