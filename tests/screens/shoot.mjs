@@ -183,12 +183,25 @@ if (APP) {
     // product goes into the bill (v11). Water's barcode is set in demo.sql.
     await page.getByRole('button', { name: 'กลับ' }).click();
     await page.waitForTimeout(800);
+    // First an unknown code: the box keeps the focus and the code is
+    // selected, so the next scan replaces it.
+    const cartQty = () =>
+      page.evaluate(() => {
+        const raw = localStorage.getItem('flutter.stock_cart_v1');
+        const c = raw ? JSON.parse(JSON.parse(raw)) : { lines: [] };
+        return (c.lines ?? []).find((l) => l.product_id === 1)?.quantity ?? 0;
+      });
+    const water = await cartQty();
     const box = page.getByRole('textbox').first();
     await box.click();
-    await page.keyboard.type('8851952350017');
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(300);
+    for (const code of ['9990001112223', '8851952350017']) {
+      await page.keyboard.type(code);
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(800);
+    }
     await page.screenshot({ path: `${out}/app-${size.name}-6b-barcode-typed.png` });
+    if ((await cartQty()) !== water + 1) problems.push(`app ${size.name}: typed barcode did not add one water`);
 
     // No internet: every call to the database fails. One bill was sold on
     // this phone meanwhile and waits to be sent. The app opens from what it

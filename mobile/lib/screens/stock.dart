@@ -342,6 +342,17 @@ class _ProductsTabState extends State<ProductsTab> {
       search.text = code;
     });
     if (store.byCode(code) != null) return;
+    // a product no longer sold may have it (the database keeps barcodes unique)
+    try {
+      final gone = (await listHiddenProducts()).where((p) => p.barcode == code).firstOrNull;
+      if (gone != null) {
+        if (mounted) toast(context, 'บาร์โค้ด $code เป็นของ "${gone.name}" ซึ่งเลิกขายแล้ว ดูได้ที่ตัวกรอง เลิกขาย', error: true);
+        return;
+      }
+    } catch (_) {
+      // offline: go on; saving checks the barcode again
+    }
+    if (!mounted) return;
     if (!me!.canEditProducts) {
       toast(context, 'ไม่พบสินค้าบาร์โค้ด $code', error: true);
       return;

@@ -26,6 +26,43 @@ const scanFormats = [
   BarcodeFormat.qrCode,
 ];
 
+/// What a product barcode may look like (products_barcode_check in schema.sql).
+final barcodePattern = RegExp(r'^[0-9A-Za-z._-]{3,48}$');
+
+/// Decides which camera reads count. The camera reports what it sees a few
+/// times a second, so one item held still is seen again and again; a pack
+/// can also show two codes (a promotion QR beside the EAN).
+///  - a code counts once, then again only after it was out of sight for [again];
+///  - two different codes in one read count as neither ("aim at one item");
+///  - text that cannot be a product barcode (a web address in a QR) is ignored.
+class ScanFilter {
+  final Duration again;
+  ScanFilter({this.again = const Duration(milliseconds: 1500)});
+  final _seen = <String, DateTime>{};
+
+  /// One read: the code to act on, `many` when two codes were in view, or null.
+  ({String? code, bool many})? pick(Iterable<String?> raw, DateTime now) {
+    final codes = {
+      for (final r in raw)
+        if (r != null && barcodePattern.hasMatch(r.trim())) r.trim(),
+    };
+    if (codes.isEmpty) return null;
+    bool recent(String c) => _seen[c] != null && now.difference(_seen[c]!) < again;
+    if (codes.length > 1) {
+      // keep codes already counted in sight; the others are not counted yet
+      final fresh = codes.where((c) => !recent(c)).toList();
+      for (final c in codes.where(recent)) {
+        _seen[c] = now;
+      }
+      return fresh.isEmpty ? null : (code: null, many: true);
+    }
+    final c = codes.single;
+    final skip = recent(c);
+    _seen[c] = now;
+    return skip ? null : (code: c, many: false);
+  }
+}
+
 /// Opens the camera, returns the first code read (or null when closed).
 Future<String?> scanOne(BuildContext context, {String title = 'สแกนบาร์โค้ด'}) => Navigator.of(context).push(
   MaterialPageRoute<String>(builder: (_) => ScanScreen(title: title)),
@@ -50,13 +87,13 @@ class _ScanScreenState extends State<ScanScreen> {
   final controller = MobileScannerController(formats: scanFormats, detectionTimeoutMs: 400);
   ScanResult? last;
   int count = 0;
+  final filter = ScanFilter();
 
-  /// The same code held under the camera counts once, until it has been
-  /// away for this long (scan the same item again on purpose: move it away).
-  static const _again = Duration(milliseconds: 1500);
-  String? _lastCode;
-  DateTime _lastAt = DateTime(2000);
+  /// Closing: reads still arriving during the close animation are dropped.
   bool _done = false;
+
+  /// Reads fail (the ML Kit model not downloaded yet, or no Google Play).
+  String? _readError;
 
   @override
   void dispose() {
@@ -64,15 +101,21 @@ class _ScanScreenState extends State<ScanScreen> {
     super.dispose();
   }
 
+  void _close() {
+    _done = true;
+    Navigator.pop(context);
+  }
+
   void _detect(BarcodeCapture c) {
-    if (_done) return;
-    final code = c.barcodes.map((b) => b.rawValue?.trim()).firstWhere((v) => v != null && v.isNotEmpty, orElse: () => null);
-    if (code == null) return;
-    final now = DateTime.now();
-    final same = code == _lastCode && now.difference(_lastAt) < _again;
-    _lastAt = now;
-    if (same) return;
-    _lastCode = code;
+    if (_done || !mounted) return;
+    if (_readError != null) setState(() => _readError = null);
+    final r0 = filter.pick(c.barcodes.map((b) => b.rawValue), DateTime.now());
+    if (r0 == null) return;
+    if (r0.many) {
+      setState(() => last = (text: 'เห็นหลายบาร์โค้ด เล็งทีละชิ้น', ok: false));
+      return;
+    }
+    final code = r0.code!;
     HapticFeedback.mediumImpact();
     final on = widget.onCode;
     if (on == null) {
@@ -87,10 +130,17 @@ class _ScanScreenState extends State<ScanScreen> {
     });
   }
 
+  void _detectError(Object error, StackTrace _) {
+    if (!mounted || _done) return;
+    setState(
+      () => _readError = 'เครื่องนี้ยังอ่านบาร์โค้ดไม่ได้: ครั้งแรกต้องต่ออินเทอร์เน็ต (โหลดตัวอ่าน) และเครื่องต้องมี Google Play',
+    );
+  }
+
   Widget _error(BuildContext context, MobileScannerException e) {
     final text = switch (e.errorCode) {
       MobileScannerErrorCode.permissionDenied =>
-        'แอพยังไม่ได้รับอนุญาตให้ใช้กล้อง\nเปิดได้ที่ ตั้งค่าเครื่อง › แอพ › สต็อกร้าน › สิทธิ์ › กล้อง',
+        'แอปยังไม่ได้รับอนุญาตให้ใช้กล้อง\nเปิดได้ที่ ตั้งค่าเครื่อง › แอป › สต็อกร้าน › สิทธิ์ › กล้อง\nแล้วกด ลองอีกครั้ง',
       MobileScannerErrorCode.unsupported => 'เครื่องนี้สแกนด้วยกล้องไม่ได้',
       _ => 'เปิดกล้องไม่ได้ (${e.errorDetails?.message ?? e.errorCode.name})',
     };
@@ -99,10 +149,25 @@ class _ScanScreenState extends State<ScanScreen> {
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(
-            text,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.5),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () => controller.start(),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Colors.white),
+                  minimumSize: const Size(160, 48),
+                ),
+                child: const Text('ลองอีกครั้ง'),
+              ),
+            ],
           ),
         ),
       ),
@@ -112,7 +177,11 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   Widget build(BuildContext context) {
     final l = last;
-    return Scaffold(
+    final note = _readError ?? (widget.onCode == null ? l?.text : null);
+    return PopScope(
+      // system back closes too: stop counting reads at once
+      onPopInvokedWithResult: (_, _) => _done = true,
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Column(
@@ -123,7 +192,7 @@ class _ScanScreenState extends State<ScanScreen> {
               padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
               child: Row(
                 children: [
-                  IconButton(onPressed: () => Navigator.pop(context), icon: Glyph('‹', size: 30), tooltip: 'กลับ'),
+                  IconButton(onPressed: _close, icon: Glyph('‹', size: 30), tooltip: 'กลับ'),
                   Expanded(
                     child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                   ),
@@ -145,15 +214,23 @@ class _ScanScreenState extends State<ScanScreen> {
             Expanded(
               child: LayoutBuilder(
                 builder: (_, box) {
-                  // a wide, low window: barcodes are long and thin
-                  final w = (box.maxWidth * 0.8).clamp(200.0, 420.0);
-                  final window = Rect.fromCenter(center: box.biggest.center(Offset.zero), width: w, height: w * 0.5);
+                  // a wide, low window: barcodes are long and thin; it must
+                  // fit a phone held sideways too, with room for the hint
+                  final h = (box.maxWidth * 0.8).clamp(200.0, 420.0) * 0.5;
+                  final hh = h.clamp(80.0, box.maxHeight * 0.55).toDouble();
+                  final w = (hh * 2).clamp(160.0, box.maxWidth * 0.9).toDouble();
+                  final window = Rect.fromCenter(
+                    center: Offset(box.maxWidth / 2, box.maxHeight * 0.45),
+                    width: w,
+                    height: hh,
+                  );
                   return Stack(
                     fit: StackFit.expand,
                     children: [
                       MobileScanner(
                         controller: controller,
                         onDetect: _detect,
+                        onDetectError: _detectError,
                         scanWindow: window,
                         errorBuilder: _error,
                       ),
@@ -162,10 +239,16 @@ class _ScanScreenState extends State<ScanScreen> {
                         left: 16,
                         right: 16,
                         top: window.bottom + 16,
-                        child: const Text(
-                          'เล็งกล้องให้บาร์โค้ดอยู่ในกรอบ',
+                        child: Text(
+                          note ?? 'เล็งกล้องให้บาร์โค้ดอยู่ในกรอบ',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.white, fontSize: 15),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: note != null ? const Color(0xFFFFC2C2) : Colors.white,
+                            fontSize: 15,
+                            fontWeight: note != null ? FontWeight.w700 : FontWeight.w400,
+                          ),
                         ),
                       ),
                     ],
@@ -192,15 +275,16 @@ class _ScanScreenState extends State<ScanScreen> {
                     ),
                     const SizedBox(height: 8),
                     FilledButton(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: _close,
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                      child: Text(count == 0 ? 'ปิด' : 'เสร็จ (สแกนแล้ว $count ชิ้น)'),
+                      child: Text(count == 0 ? 'ปิด' : 'เสร็จ (สแกนแล้ว $count ครั้ง)'),
                     ),
                   ],
                 ),
               ),
           ],
         ),
+      ),
       ),
     );
   }
