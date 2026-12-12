@@ -71,6 +71,9 @@ export interface Sale {
   /** v9: money given back so far, and each refund. */
   refunded_amount?: number;
   refunds?: Refund[];
+  /** v10: the branch that sold it */
+  branch_id?: number;
+  branch_name?: string;
   sale_items: SaleItem[];
 }
 
@@ -111,11 +114,15 @@ export interface PosDevice {
   machine_no: string | null;
   first_seen: string;
   last_seen: string;
+  branch_id?: number;
+  branch_name?: string;
 }
 
 /** Output tax of one month (v8), for the monthly VAT return. */
 export interface VatReport {
   month: string;
+  /** v10: the branch the report is for (each branch files its own return). */
+  branch?: { branch_id: number; name: string; tax_id: string | null; branch_no: string; seller_name: string | null };
   days: { day: string; bills: number; total: number; exempt: number; base: number; vat: number }[];
   totals: { bills: number; total: number; exempt: number; base: number; vat: number };
   no_vat_bills: number;
@@ -253,6 +260,78 @@ export interface Profile extends StaffPerms {
   store_id: number;
   store_name: string;
   receipt?: ReceiptSettings;
+  /** v10 */
+  branch_id?: number;
+  branch_name?: string;
+  branch_main?: boolean;
+  sees_all_branches?: boolean;
+}
+
+/** One branch of the shop (v10). The main branch runs products and stock for all. */
+export interface Branch {
+  branch_id: number;
+  name: string;
+  is_main: boolean;
+  is_active: boolean;
+  receipt_name: string | null;
+  receipt_address: string | null;
+  receipt_phone: string | null;
+  receipt_footer: string | null;
+  vat_registered: boolean;
+  vat_rate: number;
+  tax_id: string | null;
+  branch_no: string;
+  tax_invoice: boolean;
+  staff: number | null;
+}
+
+/** What branch_save takes: receipt and tax keys as in save_store_settings. */
+export interface BranchInput {
+  branch_id?: number | null;
+  name?: string;
+  is_active?: boolean;
+  receipt_name?: string | null;
+  receipt_address?: string | null;
+  receipt_phone?: string | null;
+  receipt_footer?: string | null;
+  vat_registered?: boolean;
+  vat_rate?: number;
+  tax_id?: string | null;
+  branch_no?: string | null;
+  tax_invoice?: boolean;
+}
+
+/** A product's price and stock at each branch (price_table). */
+export interface PriceRow {
+  product_id: number;
+  name: string;
+  category: string;
+  unit: ProductUnit;
+  is_active: boolean;
+  track_stock: boolean;
+  branches: {
+    branch_id: number;
+    price: number;
+    cost_price: number;
+    stock_quantity: number;
+    low_stock_at: number;
+    is_sold: boolean;
+  }[];
+}
+
+/** One branch's totals between two dates (branch_summary). */
+export interface BranchTotals {
+  branch_id: number;
+  name: string;
+  is_main: boolean;
+  is_active: boolean;
+  bills: number;
+  revenue: number;
+  cost: number;
+  profit: number;
+  cash: number;
+  transfer: number;
+  refunds: number;
 }
 
 /** What the shop's receipts say (v6). */
@@ -277,4 +356,6 @@ export interface StaffMember extends StaffPerms {
   is_active: boolean;
   created_at: string;
   last_sign_in_at: string | null;
+  branch_id?: number;
+  branch_name?: string;
 }
