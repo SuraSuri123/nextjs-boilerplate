@@ -11,6 +11,24 @@ select tile_mode = 'image' as photo_kept from products where name = 'น้ำ�
 \echo 'upgrade: product photo LOST from the sell screen'
 select 1/0;
 \endif
+-- v10: stock, prices and costs moved to the main branch unchanged
+select count(*) = 0 as stock_kept from products p
+left join branch_stock bs on bs.product_id = p.product_id
+  and bs.branch_id = (select branch_id from branches where store_id = p.store_id and is_main)
+where bs.product_id is null or (bs.stock_quantity, bs.price, bs.cost_price, bs.low_stock_at)
+  is distinct from (p.stock_quantity, p.price, p.cost_price, p.low_stock_at) \gset
+select count(*) = 0 as branch_set from sales where branch_id is null \gset
+\if :stock_kept
+\echo 'upgrade: stock and prices now at the main branch'
+\else
+\echo 'upgrade: stock or prices CHANGED moving to the main branch'
+select 1/0;
+\endif
+\if :branch_set
+\echo 'upgrade: old bills belong to the main branch'
+\else
+select 1/0;
+\endif
 \if :old_bill_ok
 \echo 'upgrade: old bill unchanged'
 \else

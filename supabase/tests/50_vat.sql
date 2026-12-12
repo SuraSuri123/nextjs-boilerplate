@@ -124,12 +124,12 @@ select tests.throws(format($q$select issue_tax_invoice(%s, '{"buyer_name":"บ�
 select tests.throws(format($q$select issue_tax_invoice(%s, '{"buyer_name":"บริษัท ก","buyer_address":"กรุงเทพ","buyer_tax_id":"3109900123454"}')$q$, :vat_sale),
   '%ไม่ถูกต้อง%', 'mistyped buyer tax ID refused');
 :as_db
-update stores set receipt_address = null where store_id = 1;
+update branches set receipt_address = null where branch_id = :main;
 :as_owner
 select tests.throws(format($q$select issue_tax_invoice(%s, '{"buyer_name":"บริษัท ก","buyer_address":"กรุงเทพ"}')$q$, :vat_sale),
   '%ที่อยู่ร้าน%', 'no full tax invoice without the shop address');
 :as_db
-update stores set receipt_address = '12 ถ.มิตรภาพ' where store_id = 1;
+update branches set receipt_address = '12 ถ.มิตรภาพ' where branch_id = :main;
 :as_owner
 select (extract(year from now() at time zone 'Asia/Bangkok')::integer + 543)::text as th_year \gset
 select tests.eq(issue_tax_invoice(:vat_sale, '{"buyer_name":"บริษัท ก จำกัด","buyer_address":"1 ถ.สุขุมวิท กรุงเทพ","buyer_tax_id":"3109900123453","buyer_branch":"1"}')->>'invoice_no',

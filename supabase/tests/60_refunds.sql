@@ -7,8 +7,8 @@ update stores set vat_registered = false where store_id = 1;
 select save_product(null, 'ถุงน้ำแข็ง', 'ทั่วไป', 'item', 10, 4, 0, 'ICE1', 0, null,
   '{"barcode":"8850000000017","track_stock":false,"mode":"color","color":"teal","shape":"circle"}') as ice \gset
 :as_db
-update products set stock_quantity = 100 where product_id = :water;
-update products set stock_quantity = 50 where product_id = :rice;
+update branch_stock set stock_quantity = 100 where product_id = :water and branch_id = :main;
+update branch_stock set stock_quantity = 50 where product_id = :rice and branch_id = :main;
 select tests.eq((select barcode || '/' || track_stock || '/' || tile_mode || '/' || tile_color || '/' || tile_shape
                  from products where product_id = :ice), '8850000000017/false/color/teal/circle',
   'new product keeps barcode, track stock and tile');
@@ -35,7 +35,7 @@ select tests.throws(format($q$select save_product(%s, 'x', 'ทั่วไป',
 -- a product without stock tracking sells without touching stock
 select checkout_sale(format('{"items":[{"product_id":%s,"quantity":3}],"pay":"cash","receipt_no":"R9-000001"}', :ice)::jsonb) is not null;
 :as_db
-select tests.eq((select stock_quantity from products where product_id = :ice), 0.000, 'untracked product stock stays');
+select tests.eq((select stock_quantity from branch_stock where branch_id = :main and product_id = :ice), 0.000, 'untracked product stock stays');
 select tests.eq((select count(*)::int from stock_movements where product_id = :ice), 0, 'untracked product leaves no movement');
 
 -- a bill: 4 water (40) + 2 kg rice (84) = 124, discount 24 -> paid 100
@@ -64,7 +64,7 @@ select tests.eq((refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"
 select tests.eq((refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"quantity":1}],"client_id":"99999999-9999-4999-8999-999999999991"}', :rsale, :rwater)::jsonb)->>'duplicate'),
   'true', 'same refund sent twice counts once');
 :as_db
-select tests.eq((select stock_quantity from products where product_id = :water), 97.000, 'refunded water back in stock');
+select tests.eq((select stock_quantity from branch_stock where branch_id = :main and product_id = :water), 97.000, 'refunded water back in stock');
 select tests.eq((select count(*)::int from refunds where sale_id = :rsale), 1, 'one refund row');
 :as_owner
 select tests.eq((select sum(revenue) from income_summary(current_date - 1, current_date + 1, 'day')), :rev_before - 8.06,
@@ -80,7 +80,7 @@ select tests.eq((refund_sale(format('{"sale_id":%s,"pay":"transfer"}', :rsale)::
 select tests.throws(format($q$select refund_sale('{"sale_id":%s}')$q$, :rsale), '%ไม่มีรายการที่จะคืน%',
   'nothing left to refund');
 :as_db
-select tests.eq((select stock_quantity from products where product_id = :rice), 50.000, 'rice all back');
+select tests.eq((select stock_quantity from branch_stock where branch_id = :main and product_id = :rice), 50.000, 'rice all back');
 select tests.eq((select sum(ri.amount) from refund_items ri join refunds r using (refund_id) where r.sale_id = :rsale), 100.00,
   'refund lines add up to the refunds');
 select tests.eq((select sum(transfer_amount) from refunds where sale_id = :rsale), 91.94, 'second refund paid by transfer');
@@ -94,7 +94,7 @@ select tests.eq(jsonb_array_length((select x->'refunds' from jsonb_array_element
 select checkout_sale(format('{"items":[{"product_id":%s,"quantity":2}],"pay":"cash","receipt_no":"R9-000003"}', :ice)::jsonb)->>'sale_id' as icesale \gset
 select refund_sale(format('{"sale_id":%s}', :icesale)::jsonb) is not null;
 :as_db
-select tests.eq((select stock_quantity from products where product_id = :ice), 0.000, 'untracked refund leaves stock');
+select tests.eq((select stock_quantity from branch_stock where branch_id = :main and product_id = :ice), 0.000, 'untracked refund leaves stock');
 
 -- cash refunds come out of the shift's drawer
 :as_staff

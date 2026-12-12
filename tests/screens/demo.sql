@@ -11,7 +11,7 @@ join products p on p.name = s.name;
 grant select on demo_bills to authenticated;
 
 -- v8: the shop is VAT registered (still printing receipts); rice is VAT exempt.
-update stores set vat_registered = true, tax_id = '0105555123450' where store_id = 1;
+update branches set vat_registered = true, tax_id = '0105555123450' where store_id = 1 and is_main;
 update products set vat_exempt = true where name = 'ข้าวหอมมะลิ';
 
 set role authenticated;

@@ -27,6 +27,11 @@
 --   * v9: refunds (some or all of a bill, money and stock back, counted on
 --     the day of the refund) and products with barcode, "track stock" and
 --     how the tile looks on the sell screen.
+--   * v10: branches. Price and stock per branch (branch_stock); bills,
+--     shifts, refunds, stock moves, devices and tax invoices belong to a
+--     branch; each branch has its own receipt and tax details. Staff work
+--     at one branch; the main branch runs products, prices and stock for
+--     all. Calls take p_branch (null = the caller's own branch).
 -- =====================================================================
 
 create table if not exists products (
@@ -399,23 +404,170 @@ alter table refund_items enable row level security;
 
 alter table sales add column if not exists refunded_amount numeric(12,2) not null default 0;
 
+-- =====================================================================
+-- v10: branches
+-- =====================================================================
+-- A shop has one main branch (สาขาหลัก) and any number of other branches.
+-- The main branch looks after products, prices and stock of every branch;
+-- staff of another branch sell there and see only that branch.
+-- Each branch has its own seller details for receipts and tax (it may be a
+-- separate taxpayer), its own prices and its own stock.
+-- Everything made before v10 belongs to the main branch.
+create table if not exists branches (
+  branch_id       bigint generated always as identity primary key,
+  store_id        bigint not null references stores (store_id),
+  name            text not null check (length(trim(name)) between 1 and 60),
+  is_main         boolean not null default false,
+  is_active       boolean not null default true,
+  receipt_name    text,
+  receipt_address text,
+  receipt_phone   text,
+  receipt_footer  text,
+  vat_registered  boolean not null default false,
+  vat_rate        numeric(5,2) not null default 7 check (vat_rate >= 0 and vat_rate <= 30),
+  tax_id          text check (tax_id ~ '^[0-9]{13}$'),
+  branch_no       text not null default '00000' check (branch_no ~ '^[0-9]{5}$'),
+  tax_invoice     boolean not null default false,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  check (is_active or not is_main)
+);
+create unique index if not exists branches_one_main on branches (store_id) where is_main;
+create unique index if not exists branches_store_name_key on branches (store_id, lower(trim(name)));
+alter table branches enable row level security;
+
+-- The main branch takes over the shop's receipt and tax settings.
+insert into branches (store_id, name, is_main, receipt_name, receipt_address, receipt_phone, receipt_footer,
+                      vat_registered, vat_rate, tax_id, branch_no, tax_invoice)
+select s.store_id, 'สาขาหลัก', true, s.receipt_name, s.receipt_address, s.receipt_phone, s.receipt_footer,
+       s.vat_registered, s.vat_rate, s.tax_id, s.branch_no, s.tax_invoice
+from stores s
+where not exists (select 1 from branches b where b.store_id = s.store_id and b.is_main);
+
+-- From v10 these stores columns are no longer read or written; the branch
+-- has them. They are kept so nothing is lost.
+comment on column stores.receipt_name is 'v10: moved to branches';
+comment on column stores.tax_id is 'v10: moved to branches';
+
+-- Price and stock of each product at each branch. Every product has a row
+-- at every branch (made when either is added). is_sold false: not on that
+-- branch's sell screen. Stock may go below zero only through offline bills.
+create table if not exists branch_stock (
+  branch_id      bigint not null references branches (branch_id),
+  product_id     bigint not null references products (product_id),
+  store_id       bigint not null references stores (store_id),
+  price          numeric(12,2) not null check (price >= 0),
+  cost_price     numeric(12,2) not null default 0 check (cost_price >= 0),
+  stock_quantity numeric(12,3) not null default 0,
+  low_stock_at   numeric(12,3) not null default 5 check (low_stock_at >= 0),
+  is_sold        boolean not null default true,
+  updated_at     timestamptz not null default now(),
+  primary key (branch_id, product_id)
+);
+create index if not exists branch_stock_product_idx on branch_stock (product_id);
+alter table branch_stock enable row level security;
+
+-- Stock, prices and costs so far become the main branch's.
+insert into branch_stock (branch_id, product_id, store_id, price, cost_price, stock_quantity, low_stock_at)
+select b.branch_id, p.product_id, p.store_id, p.price, p.cost_price, p.stock_quantity, p.low_stock_at
+from products p join branches b on b.store_id = p.store_id and b.is_main
+on conflict (branch_id, product_id) do nothing;
+
+-- From v10 products.price, cost_price, stock_quantity and low_stock_at are
+-- only what the product was added with; the live values are in branch_stock.
+comment on column products.stock_quantity is 'v10: per branch in branch_stock';
+comment on column products.price is 'v10: starting price; per branch in branch_stock';
+
+-- A product added to the shop gets a row at every branch: its price
+-- everywhere, its first stock at the main branch.
+create or replace function private.product_to_branches() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into branch_stock (branch_id, product_id, store_id, price, cost_price, stock_quantity, low_stock_at)
+  select b.branch_id, new.product_id, new.store_id, new.price, new.cost_price,
+         case when b.is_main then new.stock_quantity else 0 end, new.low_stock_at
+  from branches b where b.store_id = new.store_id
+  on conflict (branch_id, product_id) do nothing;
+  return new;
+end $$;
+drop trigger if exists product_to_branches on products;
+create trigger product_to_branches after insert on products
+  for each row execute function private.product_to_branches();
+
+-- A new shop gets its main branch.
+create or replace function private.store_main_branch() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into branches (store_id, name, is_main) values (new.store_id, 'สาขาหลัก', true);
+  return new;
+end $$;
+drop trigger if exists store_main_branch on stores;
+create trigger store_main_branch after insert on stores
+  for each row execute function private.store_main_branch();
+
+-- Which branch each person works at, and where each thing happened.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['staff', 'sales', 'refunds', 'shifts', 'stock_movements', 'pos_devices', 'tax_invoices'] loop
+    execute format('alter table %I add column if not exists branch_id bigint references branches (branch_id)', t);
+    execute format('update %I x set branch_id = b.branch_id from branches b
+                    where b.store_id = x.store_id and b.is_main and x.branch_id is null', t);
+    execute format('alter table %I alter column branch_id set not null', t);
+  end loop;
+end $$;
+create index if not exists staff_branch_idx on staff (branch_id);
+create index if not exists sales_branch_date_idx on sales (branch_id, sale_date);
+create index if not exists refunds_branch_date_idx on refunds (branch_id, refunded_at);
+create index if not exists shifts_branch_opened_idx on shifts (branch_id, opened_at);
+create index if not exists stock_movements_branch_idx on stock_movements (branch_id, product_id, created_at);
+
+-- People added without a branch (the Edge Function "admin-users") start
+-- at the main branch; the owner can move them.
+create or replace function private.staff_default_branch() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.branch_id is null then
+    select branch_id into new.branch_id from branches where store_id = new.store_id and is_main;
+  end if;
+  return new;
+end $$;
+drop trigger if exists staff_default_branch on staff;
+create trigger staff_default_branch before insert on staff
+  for each row execute function private.staff_default_branch();
+
+-- Full tax invoices are numbered per branch (each may be its own taxpayer).
+alter table tax_invoices drop constraint if exists tax_invoices_store_id_invoice_no_key;
+create unique index if not exists tax_invoices_branch_no_key on tax_invoices (branch_id, invoice_no);
+
 -- The signed-in caller, or an error when they are not an active member of a shop.
 create or replace function private.me() returns staff
 language plpgsql stable security definer set search_path = public as $$
 declare
   v staff;
 begin
-  select * into v from staff where user_id = auth.uid() and is_active;
+  -- v10: a branch that is switched off cannot be used by its staff
+  select s.* into v from staff s join branches b on b.branch_id = s.branch_id
+  where s.user_id = auth.uid() and s.is_active and b.is_active;
   if not found then
     raise exception 'ไม่มีสิทธิ์ใช้งาน กรุณาเข้าสู่ระบบ' using errcode = '42501';
   end if;
   return v;
 end $$;
 
+-- v10: true when v works at the main branch (the owner always counts as main).
+create or replace function private.at_main(v staff) returns boolean
+language sql stable security definer set search_path = public as $$
+  select v.role = 'owner' or exists (select 1 from branches b where b.branch_id = v.branch_id and b.is_main);
+$$;
+
 -- True when the caller may do p_perm. The owner may do everything.
+-- v10: goods in, stock counts and products/prices are the main branch's
+-- job; staff of other branches never get them, whatever their switches say.
 create or replace function private.allowed(v staff, p_perm text) returns boolean
-language sql immutable as $$
-  select v.role = 'owner' or case p_perm
+language sql stable security definer set search_path = public as $$
+  select v.role = 'owner' or (case p_perm
     when 'sell'          then true
     when 'void'          then v.can_void
     when 'receive'       then v.can_receive
@@ -425,7 +577,7 @@ language sql immutable as $$
     when 'reports'       then v.can_view_reports
     when 'owner'         then false
     else false
-  end;
+  end and (p_perm not in ('receive', 'adjust', 'edit_products') or private.at_main(v)));
 $$;
 
 -- The caller, after checking they may do p_perm.
@@ -440,13 +592,49 @@ begin
   return v;
 end $$;
 
+-- v10: may v see and work on branch p_branch? Their own branch always;
+-- the owner and main-branch staff every branch of their shop.
+create or replace function private.sees_branch(v staff, p_branch bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select p_branch = v.branch_id
+      or (private.at_main(v) and exists (select 1 from branches b where b.branch_id = p_branch and b.store_id = v.store_id));
+$$;
+
+-- v10: the branch a call works on. Null: the caller's own. 0 (only where
+-- p_all_ok): every branch, returned as null. Anything else must be a
+-- branch the caller may see.
+create or replace function private.branch_for(v staff, p_branch bigint, p_all_ok boolean default false)
+returns bigint
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if p_branch is null then
+    return v.branch_id;
+  end if;
+  if p_branch = 0 and p_all_ok and private.at_main(v) then
+    return null;
+  end if;
+  if not private.sees_branch(v, p_branch) then
+    raise exception 'ไม่มีสิทธิ์ดูข้อมูลสาขานี้' using errcode = '42501';
+  end if;
+  return p_branch;
+end $$;
+
+-- A branch id sent as text in a jsonb (null when left out).
+create or replace function private.branch_key(p jsonb) returns bigint
+language plpgsql immutable as $$
+begin
+  return nullif(p->>'branch_id', '')::bigint;
+exception when others then
+  raise exception 'รหัสสาขาไม่ถูกต้อง';
+end $$;
+
 -- For Storage rules: may the caller change photos of shop p_store?
 create or replace function private.can_edit_photos(p_folder text) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from staff s
     where s.user_id = auth.uid() and s.is_active
-      and (s.role = 'owner' or s.can_edit_products)
+      and private.allowed(s, 'edit_products')
       and (p_folder = 's' || s.store_id
            -- photos saved before v5 (folder p<product id>) belong to shop 1
            or (s.store_id = 1 and p_folder ~ '^p[0-9]+$'))
@@ -609,7 +797,7 @@ declare
 begin
   foreach r in array array['anon', 'authenticated'] loop
     if exists (select 1 from pg_roles where rolname = r) then
-      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices, refunds, refund_items from %I', r);
+      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices, refunds, refund_items, branches, branch_stock from %I', r);
       execute format('revoke all on all sequences in schema public from %I', r);
       execute format('revoke all on schema private from %I', r);
     end if;
@@ -631,11 +819,16 @@ language sql stable security definer set search_path = public as $$
     'role', s.role,
     'store_id', s.store_id,
     'store_name', st.name,
+    -- v10: the branch this person works at; its details are on the receipt
+    'branch_id', b.branch_id,
+    'branch_name', b.name,
+    'branch_main', b.is_main,
+    'sees_all_branches', private.at_main(s),
     'receipt', jsonb_build_object(
-      'name', coalesce(st.receipt_name, st.name), 'address', st.receipt_address,
-      'phone', st.receipt_phone, 'footer', st.receipt_footer,
-      'vat_registered', st.vat_registered, 'vat_rate', st.vat_rate,
-      'tax_id', st.tax_id, 'branch_no', st.branch_no, 'tax_invoice', st.tax_invoice,
+      'name', coalesce(b.receipt_name, st.name), 'address', b.receipt_address,
+      'phone', b.receipt_phone, 'footer', b.receipt_footer,
+      'vat_registered', b.vat_registered, 'vat_rate', b.vat_rate,
+      'tax_id', b.tax_id, 'branch_no', b.branch_no, 'tax_invoice', b.tax_invoice,
       -- machine number of each selling device, by receipt tag
       'machines', coalesce((
         select jsonb_object_agg(d.tag, d.machine_no) from pos_devices d
@@ -649,8 +842,8 @@ language sql stable security definer set search_path = public as $$
     'can_view_history', private.allowed(s, 'history'),
     'can_view_reports', private.allowed(s, 'reports')
   )
-  from staff s join stores st on st.store_id = s.store_id
-  where s.user_id = auth.uid() and s.is_active;
+  from staff s join stores st on st.store_id = s.store_id join branches b on b.branch_id = s.branch_id
+  where s.user_id = auth.uid() and s.is_active and b.is_active;
 $$;
 
 -- claim_owner: the very first account to sign in becomes the owner of
@@ -691,9 +884,9 @@ begin
       'can_void', s.can_void, 'can_receive', s.can_receive, 'can_adjust', s.can_adjust,
       'can_edit_products', s.can_edit_products, 'can_view_history', s.can_view_history,
       'can_view_reports', s.can_view_reports, 'is_active', s.is_active, 'created_at', s.created_at,
-      'last_sign_in_at', u.last_sign_in_at
+      'last_sign_in_at', u.last_sign_in_at, 'branch_id', s.branch_id, 'branch_name', b.name
     ) order by s.role, s.display_name)
-    from staff s left join auth.users u on u.id = s.user_id
+    from staff s left join auth.users u on u.id = s.user_id join branches b on b.branch_id = s.branch_id
     where s.store_id = v_me.store_id
   ), '[]'::jsonb);
 end $$;
@@ -701,17 +894,25 @@ end $$;
 -- staff_update: change a person's name, permissions or switch them off.
 -- (Adding people and setting PINs needs the Auth admin, so it is done by
 -- the Edge Function "admin-users", which then calls this.)
+-- v10: p_perms may carry "branch_id" to move a person to another branch.
 create or replace function staff_update(
   p_user_id uuid, p_display_name text default null, p_perms jsonb default null, p_is_active boolean default null
 ) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  v_me staff := private.need('owner');
+  v_me     staff := private.need('owner');
+  v_branch bigint := private.branch_key(p_perms);
 begin
   if p_user_id = v_me.user_id and p_is_active is false then
     raise exception 'ปิดบัญชีของตัวเองไม่ได้';
   end if;
+  if v_branch is not null and not exists (
+    select 1 from branches where branch_id = v_branch and store_id = v_me.store_id and is_active
+  ) then
+    raise exception 'ไม่พบสาขานี้';
+  end if;
   update staff set
+    branch_id         = coalesce(v_branch, branch_id),
     display_name      = coalesce(private.clean(p_display_name, 60, 'ชื่อ'), display_name),
     can_void          = coalesce((p_perms->>'can_void')::boolean, can_void),
     can_receive       = coalesce((p_perms->>'can_receive')::boolean, can_receive),
@@ -733,63 +934,151 @@ begin
   end if;
 end $$;
 
--- save_store_settings: the shop's name, what its receipts say and its tax
--- details (owner only). Tax keys left out of p stay as they are.
+-- v10: the receipt and tax details of one branch, from p. Keys left out of
+-- p stay as they are; an empty text clears it.
+create or replace function private.save_branch_details(p_branch bigint, p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v branches;
+begin
+  update branches set
+    receipt_name    = case when p ? 'receipt_name' then private.clean(p->>'receipt_name', 80, 'ชื่อบนใบเสร็จ') else receipt_name end,
+    receipt_address = case when p ? 'receipt_address' then private.clean(p->>'receipt_address', 200, 'ที่อยู่') else receipt_address end,
+    receipt_phone   = case when p ? 'receipt_phone' then private.clean(p->>'receipt_phone', 40, 'เบอร์โทร') else receipt_phone end,
+    receipt_footer  = case when p ? 'receipt_footer' then private.clean(p->>'receipt_footer', 200, 'ข้อความท้ายใบเสร็จ') else receipt_footer end,
+    updated_at      = now()
+  where branch_id = p_branch
+  returning * into v;
+
+  if p ? 'tax_id' then
+    v.tax_id := private.tax_id(p->>'tax_id', 'เลขประจำตัวผู้เสียภาษี');
+  end if;
+  if p ? 'branch_no' then
+    v.branch_no := private.branch_no(p->>'branch_no', 'เลขสาขา');
+  end if;
+  if p ? 'vat_rate' then
+    begin
+      v.vat_rate := (p->>'vat_rate')::numeric;
+    exception when others then
+      raise exception 'อัตรา VAT ไม่ถูกต้อง';
+    end;
+    if v.vat_rate is null or v.vat_rate < 0 or v.vat_rate > 30 then
+      raise exception 'อัตรา VAT ไม่ถูกต้อง';
+    end if;
+    v.vat_rate := round(v.vat_rate, 2);
+  end if;
+  if p ? 'vat_registered' then
+    v.vat_registered := coalesce((p->>'vat_registered')::boolean, false);
+  end if;
+  if p ? 'tax_invoice' then
+    v.tax_invoice := coalesce((p->>'tax_invoice')::boolean, false);
+  end if;
+  if v.vat_registered and v.tax_id is null then
+    raise exception 'ร้านที่จด VAT ต้องใส่เลขประจำตัวผู้เสียภาษี';
+  end if;
+  if v.vat_registered and v.vat_rate <= 0 then
+    raise exception 'ร้านที่จด VAT ต้องมีอัตรา VAT มากกว่า 0';
+  end if;
+  if v.tax_invoice and not v.vat_registered then
+    raise exception 'ต้องเปิด "ร้านจด VAT" ก่อนพิมพ์ใบกำกับภาษีอย่างย่อ';
+  end if;
+  update branches set
+    tax_id = v.tax_id, branch_no = v.branch_no, vat_rate = v.vat_rate,
+    vat_registered = v.vat_registered, tax_invoice = v.tax_invoice
+  where branch_id = p_branch;
+end $$;
+
+-- save_store_settings: the shop's name, and what the receipts of one
+-- branch say and its tax details (owner only). v10: p.branch_id picks the
+-- branch; left out, the owner's own (main) branch.
 create or replace function save_store_settings(p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  v_me    staff := private.need('owner');
-  v_name  text := private.clean(p->>'name', 80, 'ชื่อร้าน');
-  v_store stores;
+  v_me     staff := private.need('owner');
+  v_name   text := private.clean(p->>'name', 80, 'ชื่อร้าน');
+  v_branch bigint := private.branch_for(v_me, private.branch_key(p));
 begin
   if v_name is null then
     raise exception 'กรุณาใส่ชื่อร้าน';
   end if;
-  update stores set
-    name            = v_name,
-    receipt_name    = private.clean(p->>'receipt_name', 80, 'ชื่อบนใบเสร็จ'),
-    receipt_address = private.clean(p->>'receipt_address', 200, 'ที่อยู่'),
-    receipt_phone   = private.clean(p->>'receipt_phone', 40, 'เบอร์โทร'),
-    receipt_footer  = private.clean(p->>'receipt_footer', 200, 'ข้อความท้ายใบเสร็จ')
-  where store_id = v_me.store_id
-  returning * into v_store;
+  update stores set name = v_name where store_id = v_me.store_id;
+  perform private.save_branch_details(v_branch, p);
+end $$;
 
-  if p ? 'tax_id' then
-    v_store.tax_id := private.tax_id(p->>'tax_id', 'เลขประจำตัวผู้เสียภาษี');
+-- branch_list: the shop's branches. Staff of a branch see only their own;
+-- the owner sees everything, including tax details.
+create or replace function branch_list() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me    staff := private.me();
+  v_owner boolean := v_me.role = 'owner';
+begin
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'branch_id', b.branch_id, 'name', b.name, 'is_main', b.is_main, 'is_active', b.is_active,
+      'receipt_name', b.receipt_name, 'receipt_address', b.receipt_address,
+      'receipt_phone', b.receipt_phone, 'receipt_footer', b.receipt_footer,
+      'vat_registered', b.vat_registered, 'vat_rate', b.vat_rate,
+      'tax_id', case when v_owner then b.tax_id end, 'branch_no', b.branch_no,
+      'tax_invoice', b.tax_invoice,
+      'staff', case when v_owner then (select count(*) from staff s where s.branch_id = b.branch_id and s.is_active) end
+    ) order by not b.is_main, b.name)
+    from branches b
+    where b.store_id = v_me.store_id and private.sees_branch(v_me, b.branch_id)
+  ), '[]'::jsonb);
+end $$;
+
+-- save_branch: add a branch (no branch_id) or change one (owner only).
+-- p: {"branch_id", "name", "is_active", receipt and tax keys as in
+-- save_store_settings}. A new branch starts with every product at the main
+-- branch's price, cost and sold/not-sold switch, and no stock.
+create or replace function save_branch(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me     staff := private.need('owner');
+  v_id     bigint := private.branch_key(p);
+  v_name   text := private.clean(p->>'name', 60, 'ชื่อสาขา');
+  v_active boolean;
+  v_main   boolean;
+begin
+  if jsonb_typeof(p) is distinct from 'object' then
+    raise exception 'ข้อมูลสาขาไม่ถูกต้อง';
   end if;
-  if p ? 'branch_no' then
-    v_store.branch_no := private.branch_no(p->>'branch_no', 'เลขสาขา');
-  end if;
-  if p ? 'vat_rate' then
-    begin
-      v_store.vat_rate := (p->>'vat_rate')::numeric;
-    exception when others then
-      raise exception 'อัตรา VAT ไม่ถูกต้อง';
-    end;
-    if v_store.vat_rate is null or v_store.vat_rate < 0 or v_store.vat_rate > 30 then
-      raise exception 'อัตรา VAT ไม่ถูกต้อง';
+  begin
+    v_active := (p->>'is_active')::boolean;
+  exception when others then
+    raise exception 'ข้อมูลสาขาไม่ถูกต้อง';
+  end;
+  if v_id is null then
+    if v_name is null then
+      raise exception 'กรุณาใส่ชื่อสาขา';
     end if;
-    v_store.vat_rate := round(v_store.vat_rate, 2);
+    insert into branches (store_id, name, is_active)
+    values (v_me.store_id, v_name, coalesce(v_active, true))
+    returning branch_id into v_id;
+    insert into branch_stock (branch_id, product_id, store_id, price, cost_price, stock_quantity, low_stock_at, is_sold)
+    select v_id, bs.product_id, bs.store_id, bs.price, bs.cost_price, 0, bs.low_stock_at, bs.is_sold
+    from branch_stock bs join branches m on m.branch_id = bs.branch_id and m.is_main
+    where m.store_id = v_me.store_id;
+  else
+    select is_main into v_main from branches where branch_id = v_id and store_id = v_me.store_id for update;
+    if not found then
+      raise exception 'ไม่พบสาขานี้';
+    end if;
+    if v_main and v_active is false then
+      raise exception 'ปิดสาขาหลักไม่ได้';
+    end if;
+    update branches set
+      name = coalesce(v_name, name),
+      is_active = coalesce(v_active, is_active),
+      updated_at = now()
+    where branch_id = v_id;
   end if;
-  if p ? 'vat_registered' then
-    v_store.vat_registered := coalesce((p->>'vat_registered')::boolean, false);
-  end if;
-  if p ? 'tax_invoice' then
-    v_store.tax_invoice := coalesce((p->>'tax_invoice')::boolean, false);
-  end if;
-  if v_store.vat_registered and v_store.tax_id is null then
-    raise exception 'ร้านที่จด VAT ต้องใส่เลขประจำตัวผู้เสียภาษี';
-  end if;
-  if v_store.vat_registered and v_store.vat_rate <= 0 then
-    raise exception 'ร้านที่จด VAT ต้องมีอัตรา VAT มากกว่า 0';
-  end if;
-  if v_store.tax_invoice and not v_store.vat_registered then
-    raise exception 'ต้องเปิด "ร้านจด VAT" ก่อนพิมพ์ใบกำกับภาษีอย่างย่อ';
-  end if;
-  update stores set
-    tax_id = v_store.tax_id, branch_no = v_store.branch_no, vat_rate = v_store.vat_rate,
-    vat_registered = v_store.vat_registered, tax_invoice = v_store.tax_invoice
-  where store_id = v_me.store_id;
+  perform private.save_branch_details(v_id, p);
+  return v_id;
+exception
+  when unique_violation then
+    raise exception 'มีสาขาชื่อ % แล้ว', v_name;
 end $$;
 
 -- register_device: a phone says "I sell here" so the owner can give it a
@@ -803,8 +1092,9 @@ begin
   if p_tag is null or p_tag !~ '^[A-Z0-9]{2,8}$' then
     raise exception 'รหัสเครื่องไม่ถูกต้อง';
   end if;
-  insert into pos_devices (store_id, tag) values (v_me.store_id, p_tag)
-  on conflict (store_id, tag) do update set last_seen = now()
+  -- v10: a device belongs to the branch of whoever sells on it last
+  insert into pos_devices (store_id, tag, branch_id) values (v_me.store_id, p_tag, v_me.branch_id)
+  on conflict (store_id, tag) do update set last_seen = now(), branch_id = excluded.branch_id
   returning machine_no into v_no;
   return v_no;
 end $$;
@@ -818,9 +1108,9 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
       'tag', d.tag, 'name', d.name, 'machine_no', d.machine_no,
-      'first_seen', d.first_seen, 'last_seen', d.last_seen
+      'first_seen', d.first_seen, 'last_seen', d.last_seen, 'branch_id', d.branch_id, 'branch_name', b.name
     ) order by d.first_seen)
-    from pos_devices d where d.store_id = v_me.store_id
+    from pos_devices d join branches b on b.branch_id = d.branch_id where d.store_id = v_me.store_id
   ), '[]'::jsonb);
 end $$;
 
@@ -846,10 +1136,13 @@ end $$;
 -- Products
 -- =====================================================================
 
--- list_products: the shop's products. Cost is hidden from people who may
--- neither edit products nor see reports.
+-- list_products: the products of one branch with that branch's price and
+-- stock. Cost is hidden from people who may neither edit products nor see
+-- reports. v10: p_branch null = the caller's branch; products switched off
+-- for the branch (is_sold false) are left out of the active list.
 drop function if exists list_products(boolean);
-create function list_products(p_active boolean default true)
+drop function if exists list_products(boolean, bigint);
+create function list_products(p_active boolean default true, p_branch bigint default null)
 returns table (
   product_id     bigint,
   sku            text,
@@ -869,24 +1162,88 @@ returns table (
   track_stock    boolean,
   tile_mode      text,
   tile_color     text,
-  tile_shape     text
+  tile_shape     text,
+  branch_id      bigint,
+  is_sold        boolean
 )
 language plpgsql stable security definer set search_path = public as $$
 declare
   v_me       staff := private.need('sell');
+  v_branch   bigint := private.branch_for(v_me, p_branch);
   v_see_cost boolean := private.allowed(v_me, 'edit_products') or private.allowed(v_me, 'reports');
 begin
   if not p_active and not private.allowed(v_me, 'edit_products') then
     raise exception 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้' using errcode = '42501';
   end if;
   return query
-    select p.product_id, p.sku, p.name, p.category, p.unit, p.price,
-           case when v_see_cost then p.cost_price else 0 end,
-           p.stock_quantity, p.low_stock_at, p.image_url, p.is_active, p.created_at, p.updated_at,
-           p.vat_exempt, p.barcode, p.track_stock, p.tile_mode, p.tile_color, p.tile_shape
+    select p.product_id, p.sku, p.name, p.category, p.unit, bs.price,
+           case when v_see_cost then bs.cost_price else 0 end,
+           bs.stock_quantity, bs.low_stock_at, p.image_url, p.is_active, p.created_at,
+           greatest(p.updated_at, bs.updated_at),
+           p.vat_exempt, p.barcode, p.track_stock, p.tile_mode, p.tile_color, p.tile_shape,
+           bs.branch_id, bs.is_sold
     from products p
+    join branch_stock bs on bs.product_id = p.product_id and bs.branch_id = v_branch
     where p.store_id = v_me.store_id and p.is_active = coalesce(p_active, true)
+      and (not coalesce(p_active, true) or bs.is_sold)
     order by p.name;
+end $$;
+
+-- price_table: every product with its price, stock and switch at every
+-- branch (owner, or main-branch staff who may edit products).
+create or replace function price_table() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me staff := private.need('edit_products');
+begin
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'product_id', p.product_id, 'name', p.name, 'category', p.category, 'unit', p.unit,
+      'is_active', p.is_active, 'track_stock', p.track_stock,
+      'branches', (select jsonb_agg(jsonb_build_object(
+                     'branch_id', bs.branch_id, 'price', bs.price, 'cost_price', bs.cost_price,
+                     'stock_quantity', bs.stock_quantity, 'low_stock_at', bs.low_stock_at, 'is_sold', bs.is_sold
+                   ) order by not b.is_main, b.name)
+                   from branch_stock bs join branches b on b.branch_id = bs.branch_id
+                   where bs.product_id = p.product_id and b.is_active)
+    ) order by p.category, p.name)
+    from products p where p.store_id = v_me.store_id
+  ), '[]'::jsonb);
+end $$;
+
+-- save_branch_prices: change the price, low-stock alert or sold switch of
+-- products at branches, all or nothing. p_rows: [{"product_id", "branch_id",
+-- "price", "low_stock_at", "is_sold"}, ...]; a key left out stays.
+create or replace function save_branch_prices(p_rows jsonb) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('edit_products');
+  v_row   jsonb;
+  v_count integer := 0;
+begin
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) = 0 then
+    raise exception 'ไม่มีรายการ';
+  end if;
+  if jsonb_array_length(p_rows) > 2000 then
+    raise exception 'รายการมากเกินไป';
+  end if;
+  for v_row in select e from jsonb_array_elements(p_rows) e loop
+    update branch_stock bs set
+      price        = case when v_row ? 'price' then private.check_money((v_row->>'price')::numeric, 'ราคาขาย')
+                          else bs.price end,
+      low_stock_at = case when v_row ? 'low_stock_at' then private.check_qty((v_row->>'low_stock_at')::numeric, true)
+                          else bs.low_stock_at end,
+      is_sold      = coalesce((v_row->>'is_sold')::boolean, bs.is_sold),
+      updated_at   = now()
+    where bs.product_id = (v_row->>'product_id')::bigint
+      and bs.branch_id = private.branch_for(v_me, private.branch_key(v_row))
+      and bs.store_id = v_me.store_id;
+    if not found then
+      raise exception 'ไม่พบสินค้า (รหัส %)', v_row->>'product_id';
+    end if;
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
 end $$;
 
 -- save_product: add (p_product_id null) or edit a product.
@@ -894,6 +1251,9 @@ end $$;
 -- p_vat_exempt null keeps what the product had (older apps do not send it).
 -- v9: p_extra {"barcode", "track_stock", "mode", "color", "shape"}; a key
 -- left out keeps what the product had, "barcode": "" or "color": "" clears it.
+-- v10: price, cost, low-stock alert and first stock are for one branch:
+-- p_extra "branch_id", or the caller's (main) branch. A new product starts
+-- at every branch with this price and cost and no stock.
 drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric);
 drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean);
 create or replace function save_product(
@@ -927,15 +1287,17 @@ declare
   v_cost  numeric := private.check_money(coalesce(p_cost_price, 0), 'ราคาทุน');
   v_low   numeric := private.check_qty(coalesce(p_low_stock_at, 5), true);
   v_init  numeric := private.check_qty(coalesce(p_initial_stock, 0), true);
+  v_branch bigint;
 begin
+  if jsonb_typeof(v_x) <> 'object' then
+    raise exception 'ข้อมูลสินค้าไม่ถูกต้อง';
+  end if;
+  v_branch := private.branch_for(v_me, private.branch_key(v_x));
   if v_name is null then
     raise exception 'กรุณาใส่ชื่อสินค้า';
   end if;
   if p_unit is null or p_unit not in ('item', 'kg', 'pack') then
     raise exception 'หน่วยไม่ถูกต้อง';
-  end if;
-  if jsonb_typeof(v_x) <> 'object' then
-    raise exception 'ข้อมูลสินค้าไม่ถูกต้อง';
   end if;
   if v_bar is not null and v_bar !~ '^[0-9A-Za-z._-]{3,48}$' then
     raise exception 'บาร์โค้ดต้องเป็นตัวเลขหรือตัวอักษรอังกฤษ 3-48 ตัว';
@@ -961,22 +1323,25 @@ begin
     end if;
     insert into products (store_id, sku, name, category, unit, price, cost_price, low_stock_at, stock_quantity,
                           vat_exempt, barcode, track_stock, tile_mode, tile_color, tile_shape)
-    values (v_me.store_id, v_sku, v_name, v_cat, p_unit, v_price, v_cost, v_low, v_init,
+    values (v_me.store_id, v_sku, v_name, v_cat, p_unit, v_price, v_cost, v_low, 0,
             coalesce(p_vat_exempt, false), v_bar, v_track, coalesce(v_mode, 'color'), v_color,
             coalesce(v_shape, 'square'))
     returning product_id into v_id;
+    -- (the trigger has made its row at every branch)
     if v_init <> 0 then
-      insert into stock_movements (store_id, product_id, change, reason, balance, unit_cost, created_by)
-      values (v_me.store_id, v_id, v_init, 'create', v_init, v_cost, v_me.user_id);
+      update branch_stock set stock_quantity = v_init where branch_id = v_branch and product_id = v_id;
+      insert into stock_movements (store_id, branch_id, product_id, change, reason, balance, unit_cost, created_by)
+      values (v_me.store_id, v_branch, v_id, v_init, 'create', v_init, v_cost, v_me.user_id);
     end if;
   else
     select * into v_old from products where product_id = p_product_id and store_id = v_me.store_id for update;
     if not found then
       raise exception 'ไม่พบสินค้า';
     end if;
+    update branch_stock set price = v_price, cost_price = v_cost, low_stock_at = v_low, updated_at = now()
+    where branch_id = v_branch and product_id = p_product_id;
     update products set
       sku = v_sku, name = v_name, category = v_cat, unit = p_unit,
-      price = v_price, cost_price = v_cost, low_stock_at = v_low,
       vat_exempt = coalesce(p_vat_exempt, vat_exempt),
       barcode = case when v_x ? 'barcode' then v_bar else barcode end,
       track_stock = coalesce(v_track, track_stock),
@@ -1067,36 +1432,44 @@ end $$;
 -- Stock
 -- =====================================================================
 
+-- v10: every stock call works on one branch: p_branch, or the caller's.
+-- Only the owner and main-branch staff do these (see private.allowed), for
+-- any branch.
+
 -- receive_stock: goods came in. Optionally updates the cost price.
+drop function if exists receive_stock(bigint, numeric, numeric, text);
 create or replace function receive_stock(
-  p_product_id bigint, p_quantity numeric, p_unit_cost numeric default null, p_note text default null
+  p_product_id bigint, p_quantity numeric, p_unit_cost numeric default null, p_note text default null,
+  p_branch bigint default null
 ) returns numeric
 language plpgsql security definer set search_path = public as $$
 declare
   v_me    staff := private.need('receive');
+  v_branch bigint := private.branch_for(v_me, p_branch);
   v_qty   numeric := private.check_qty(p_quantity);
   v_cost  numeric := case when p_unit_cost is null then null else private.check_money(p_unit_cost, 'ราคาทุน') end;
   v_note  text := private.clean(p_note, 300, 'หมายเหตุ');
   v_stock numeric;
   v_new_cost numeric;
 begin
-  update products set
+  update branch_stock set
     stock_quantity = stock_quantity + v_qty,
     cost_price = coalesce(v_cost, cost_price),
     updated_at = now()
-  where product_id = p_product_id and store_id = v_me.store_id
+  where product_id = p_product_id and branch_id = v_branch and store_id = v_me.store_id
   returning stock_quantity, cost_price into v_stock, v_new_cost;
   if v_stock is null then
     raise exception 'ไม่พบสินค้า';
   end if;
-  insert into stock_movements (store_id, product_id, change, reason, note, balance, unit_cost, created_by)
-  values (v_me.store_id, p_product_id, v_qty, 'receive', v_note, v_stock, v_new_cost, v_me.user_id);
+  insert into stock_movements (store_id, branch_id, product_id, change, reason, note, balance, unit_cost, created_by)
+  values (v_me.store_id, v_branch, p_product_id, v_qty, 'receive', v_note, v_stock, v_new_cost, v_me.user_id);
   return v_stock;
 end $$;
 
 -- receive_stock_batch: one delivery or shopping trip, many products, all or
 -- nothing. p_items: [{"product_id": 1, "quantity": 12, "unit_cost": 8.5}, ...]
-create or replace function receive_stock_batch(p_items jsonb, p_note text default null)
+drop function if exists receive_stock_batch(jsonb, text);
+create or replace function receive_stock_batch(p_items jsonb, p_note text default null, p_branch bigint default null)
 returns integer
 language plpgsql security definer set search_path = public as $$
 declare
@@ -1118,75 +1491,86 @@ begin
     group by 1
     order by 1
   loop
-    perform receive_stock(v_item.product_id, v_item.quantity, v_item.unit_cost, p_note);
+    perform receive_stock(v_item.product_id, v_item.quantity, v_item.unit_cost, p_note, p_branch);
     v_count := v_count + 1;
   end loop;
   return v_count;
 end $$;
 
 -- adjust_stock: set stock to the counted amount (stock take).
+drop function if exists adjust_stock(bigint, numeric, text);
 create or replace function adjust_stock(
-  p_product_id bigint, p_counted numeric, p_note text default null
+  p_product_id bigint, p_counted numeric, p_note text default null, p_branch bigint default null
 ) returns numeric
 language plpgsql security definer set search_path = public as $$
 declare
   v_me      staff := private.need('adjust');
+  v_branch  bigint := private.branch_for(v_me, p_branch);
   v_counted numeric := private.check_qty(p_counted, true);
   v_note    text := private.clean(p_note, 300, 'หมายเหตุ');
   v_old     numeric;
   v_cost    numeric;
 begin
-  select stock_quantity, cost_price into v_old, v_cost from products
-  where product_id = p_product_id and store_id = v_me.store_id for update;
+  select stock_quantity, cost_price into v_old, v_cost from branch_stock
+  where product_id = p_product_id and branch_id = v_branch and store_id = v_me.store_id for update;
   if v_old is null then
     raise exception 'ไม่พบสินค้า';
   end if;
   if v_counted <> v_old then
-    update products set stock_quantity = v_counted, updated_at = now() where product_id = p_product_id;
-    insert into stock_movements (store_id, product_id, change, reason, note, balance, unit_cost, created_by)
-    values (v_me.store_id, p_product_id, v_counted - v_old, 'adjust', v_note, v_counted, v_cost, v_me.user_id);
+    update branch_stock set stock_quantity = v_counted, updated_at = now()
+    where product_id = p_product_id and branch_id = v_branch;
+    insert into stock_movements (store_id, branch_id, product_id, change, reason, note, balance, unit_cost, created_by)
+    values (v_me.store_id, v_branch, p_product_id, v_counted - v_old, 'adjust', v_note, v_counted, v_cost, v_me.user_id);
   end if;
   return v_counted;
 end $$;
 
 -- remove_stock: stock out for a reason other than a sale.
 -- p_reason: waste (spoiled/expired), use (own use), lost, return (to supplier).
+drop function if exists remove_stock(bigint, numeric, text, text);
 create or replace function remove_stock(
-  p_product_id bigint, p_quantity numeric, p_reason text, p_note text default null
+  p_product_id bigint, p_quantity numeric, p_reason text, p_note text default null, p_branch bigint default null
 ) returns numeric
 language plpgsql security definer set search_path = public as $$
 declare
-  v_me   staff := private.need('adjust');
-  v_qty  numeric := private.check_qty(p_quantity);
-  v_note text := private.clean(p_note, 300, 'หมายเหตุ');
-  v_prod products%rowtype;
+  v_me     staff := private.need('adjust');
+  v_branch bigint := private.branch_for(v_me, p_branch);
+  v_qty    numeric := private.check_qty(p_quantity);
+  v_note   text := private.clean(p_note, 300, 'หมายเหตุ');
+  v_stock  branch_stock%rowtype;
+  v_name   text;
 begin
   if p_reason is null or p_reason not in ('waste', 'use', 'lost', 'return') then
     raise exception 'เหตุผลไม่ถูกต้อง';
   end if;
-  select * into v_prod from products
-  where product_id = p_product_id and store_id = v_me.store_id for update;
+  select * into v_stock from branch_stock
+  where product_id = p_product_id and branch_id = v_branch and store_id = v_me.store_id for update;
   if not found then
     raise exception 'ไม่พบสินค้า';
   end if;
-  if v_prod.stock_quantity < v_qty then
-    raise exception '% เหลือไม่พอ (เหลือ %)', v_prod.name, v_prod.stock_quantity;
+  if v_stock.stock_quantity < v_qty then
+    select name into v_name from products where product_id = p_product_id;
+    raise exception '% เหลือไม่พอ (เหลือ %)', v_name, v_stock.stock_quantity;
   end if;
-  update products set stock_quantity = stock_quantity - v_qty, updated_at = now()
-  where product_id = p_product_id;
-  insert into stock_movements (store_id, product_id, change, reason, note, balance, unit_cost, created_by)
-  values (v_me.store_id, p_product_id, -v_qty, p_reason, v_note, v_prod.stock_quantity - v_qty,
-          v_prod.cost_price, v_me.user_id);
-  return v_prod.stock_quantity - v_qty;
+  update branch_stock set stock_quantity = stock_quantity - v_qty, updated_at = now()
+  where product_id = p_product_id and branch_id = v_branch;
+  insert into stock_movements (store_id, branch_id, product_id, change, reason, note, balance, unit_cost, created_by)
+  values (v_me.store_id, v_branch, p_product_id, -v_qty, p_reason, v_note, v_stock.stock_quantity - v_qty,
+          v_stock.cost_price, v_me.user_id);
+  return v_stock.stock_quantity - v_qty;
 end $$;
 
--- list_moves: stock movements of the shop, newest first. Thai days, inclusive.
+-- list_moves: stock movements of one branch (p_branch, or the caller's),
+-- newest first. Thai days, inclusive.
+drop function if exists list_moves(date, date, bigint, text[], integer);
 create or replace function list_moves(
-  p_from date, p_to date, p_product_id bigint default null, p_reasons text[] default null, p_limit integer default 300
+  p_from date, p_to date, p_product_id bigint default null, p_reasons text[] default null, p_limit integer default 300,
+  p_branch bigint default null
 ) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
-  v_me staff := private.need('history');
+  v_me     staff := private.need('history');
+  v_branch bigint := private.branch_for(v_me, p_branch);
 begin
   return coalesce((
     select jsonb_agg(to_jsonb(x) order by x.movement_id desc)
@@ -1200,7 +1584,7 @@ begin
       from stock_movements sm
       join products p on p.product_id = sm.product_id
       left join staff st on st.user_id = sm.created_by
-      where sm.store_id = v_me.store_id
+      where sm.store_id = v_me.store_id and sm.branch_id = v_branch
         and sm.created_at >= (p_from::timestamp at time zone 'Asia/Bangkok')
         and sm.created_at <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
         and (p_product_id is null or sm.product_id = p_product_id)
@@ -1211,11 +1595,14 @@ begin
   ), '[]'::jsonb);
 end $$;
 
--- product_moves: last movements of one product, newest first.
-create or replace function product_moves(p_product_id bigint, p_limit integer default 50) returns jsonb
+-- product_moves: last movements of one product at one branch, newest first.
+drop function if exists product_moves(bigint, integer);
+create or replace function product_moves(p_product_id bigint, p_limit integer default 50, p_branch bigint default null)
+returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
-  v_me staff := private.need('history');
+  v_me     staff := private.need('history');
+  v_branch bigint := private.branch_for(v_me, p_branch);
 begin
   return coalesce((
     select jsonb_agg(to_jsonb(x) order by x.movement_id desc)
@@ -1226,7 +1613,7 @@ begin
              sm.created_at, st.display_name as created_by_name
       from stock_movements sm
       left join staff st on st.user_id = sm.created_by
-      where sm.store_id = v_me.store_id and sm.product_id = p_product_id
+      where sm.store_id = v_me.store_id and sm.branch_id = v_branch and sm.product_id = p_product_id
       order by sm.movement_id desc
       limit least(greatest(coalesce(p_limit, 50), 1), 500)
     ) x
@@ -1281,6 +1668,7 @@ language sql stable security definer set search_path = public as $$
     'exempt_amount', s.exempt_amount, 'doc_kind', s.doc_kind, 'pos_no', s.pos_no,
     'refunded_amount', s.refunded_amount,
     'refunds', private.refunds_json(s.sale_id),
+    'branch_id', s.branch_id, 'branch_name', (select b.name from branches b where b.branch_id = s.branch_id),
     -- only the number: buyers' tax IDs and addresses stay with the owner
     'tax_invoice', (select jsonb_build_object('invoice_no', t.invoice_no) from tax_invoices t
                     where t.sale_id = s.sale_id and t.cancelled_at is null),
@@ -1313,6 +1701,9 @@ $$;
 -- Either is written in check_note for the owner.
 -- Prices and costs are read from the database, never trusted from the phone.
 -- The same client_id sent twice returns the first sale instead of a second one.
+-- v10: sold at the seller's branch ("branch_id" lets the owner or main-branch
+-- staff sell for another branch), at that branch's prices and stock and
+-- with its VAT details.
 create or replace function checkout_sale(p_sale jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -1324,6 +1715,8 @@ declare
   v_sale_id  bigint;
   v_item     record;
   v_prod     products%rowtype;
+  v_bs       branch_stock%rowtype;
+  v_bid      bigint;
   v_line     numeric;
   v_subtotal numeric := 0;
   v_cost     numeric := 0;
@@ -1337,7 +1730,7 @@ declare
   v_shift    bigint;
   v_price    numeric;
   v_notes    text[] := '{}';
-  v_store    stores;
+  v_store    branches;
   v_machine  text;
   v_exsub    numeric := 0;
   v_exempt   numeric := 0;
@@ -1385,15 +1778,20 @@ begin
       raise exception 'บิลเก่าเกิน 40 วัน ส่งเข้าระบบไม่ได้';
     end if;
   end if;
+  v_bid := private.branch_for(v_me, private.branch_key(p_sale));
+  -- (v_store: the branch, which has the seller and VAT details since v10)
+  select * into v_store from branches where branch_id = v_bid;
+  if not v_store.is_active then
+    raise exception 'สาขานี้ปิดใช้งานแล้ว';
+  end if;
   if p_sale->>'shift_id' is not null then
     select shift_id into v_shift from shifts
-    where client_id = (p_sale->>'shift_id')::uuid and store_id = v_me.store_id;
+    where client_id = (p_sale->>'shift_id')::uuid and store_id = v_me.store_id and branch_id = v_bid;
   end if;
-  select * into v_store from stores where store_id = v_me.store_id;
   -- The device that sold it is the first part of the receipt number.
   if v_receipt is not null then
-    insert into pos_devices (store_id, tag) values (v_me.store_id, split_part(v_receipt, '-', 1))
-    on conflict (store_id, tag) do update set last_seen = now()
+    insert into pos_devices (store_id, tag, branch_id) values (v_me.store_id, split_part(v_receipt, '-', 1), v_bid)
+    on conflict (store_id, tag) do update set last_seen = now(), branch_id = excluded.branch_id
     returning machine_no into v_machine;
   end if;
   -- VAT rate: the shop's now; for an offline bill, the one the phone printed
@@ -1415,10 +1813,10 @@ begin
     end if;
   end if;
 
-  insert into sales (store_id, payment_method, subtotal, discount_amount, total_amount, cost_amount,
+  insert into sales (store_id, branch_id, payment_method, subtotal, discount_amount, total_amount, cost_amount,
                      cash_amount, transfer_amount, created_by, receipt_no, client_id,
                      sale_date, offline, shift_id)
-  values (v_me.store_id, v_pay, 0, 0, 0, 0, 0, 0, v_me.user_id, v_receipt, v_client,
+  values (v_me.store_id, v_bid, v_pay, 0, 0, 0, 0, 0, 0, v_me.user_id, v_receipt, v_client,
           v_sold_at, v_offline, v_shift)
   returning sale_id into v_sale_id;
 
@@ -1433,32 +1831,40 @@ begin
   loop
     perform private.check_qty(v_item.quantity);
     select * into v_prod from products
-    where product_id = v_item.product_id and store_id = v_me.store_id for update;
+    where product_id = v_item.product_id and store_id = v_me.store_id;
+    if found then
+      select * into v_bs from branch_stock
+      where product_id = v_item.product_id and branch_id = v_bid for update;
+    end if;
     -- Offline: a product hidden in the meantime was still on the shelf.
-    if not found or (not v_prod.is_active and not v_offline) then
+    if v_prod.product_id is null or v_bs.product_id is null
+       or ((not v_prod.is_active or not v_bs.is_sold) and not v_offline) then
       raise exception 'ไม่พบสินค้า (รหัส %)', v_item.product_id;
+    end if;
+    if not v_bs.is_sold then
+      v_notes := v_notes || format('%s ปิดขายที่สาขานี้', v_prod.name);
     end if;
     if v_prod.unit <> 'kg' and v_item.quantity <> trunc(v_item.quantity) then
       raise exception '% ต้องขายเป็นจำนวนเต็ม', v_prod.name;
     end if;
-    if v_prod.track_stock and v_prod.stock_quantity < v_item.quantity then
+    if v_prod.track_stock and v_bs.stock_quantity < v_item.quantity then
       if not v_offline then
-        raise exception '% เหลือไม่พอ (เหลือ %)', v_prod.name, v_prod.stock_quantity;
+        raise exception '% เหลือไม่พอ (เหลือ %)', v_prod.name, v_bs.stock_quantity;
       end if;
       v_notes := v_notes || format('%s สต็อกไม่พอ', v_prod.name);
     end if;
 
-    v_price := v_prod.price;
+    v_price := v_bs.price;
     if v_offline and v_item.unit_price is not null then
       v_price := private.check_money(v_item.unit_price, 'ราคา');
-      if v_price <> v_prod.price then
-        v_notes := v_notes || format('%s ราคาในมือถือ %s ราคาปัจจุบัน %s', v_prod.name, v_price, v_prod.price);
+      if v_price <> v_bs.price then
+        v_notes := v_notes || format('%s ราคาในมือถือ %s ราคาปัจจุบัน %s', v_prod.name, v_price, v_bs.price);
       end if;
     end if;
 
     v_line := round(v_price * v_item.quantity, 2);
     v_subtotal := v_subtotal + v_line;
-    v_cost := v_cost + round(v_prod.cost_price * v_item.quantity, 2);
+    v_cost := v_cost + round(v_bs.cost_price * v_item.quantity, 2);
     -- offline: exempt as the phone printed it
     v_ex_line := v_prod.vat_exempt;
     if v_offline and v_item.vat_exempt is not null then
@@ -1474,16 +1880,16 @@ begin
     insert into sale_items (store_id, sale_id, product_id, product_name, unit, quantity, unit_price, unit_cost,
                             subtotal, vat_exempt)
     values (v_me.store_id, v_sale_id, v_prod.product_id, v_prod.name, v_prod.unit, v_item.quantity,
-            v_price, v_prod.cost_price, v_line, v_ex_line);
+            v_price, v_bs.cost_price, v_line, v_ex_line);
 
     -- Products sold without counting stock leave no stock movement.
     if v_prod.track_stock then
-      update products set stock_quantity = stock_quantity - v_item.quantity, updated_at = now()
-      where product_id = v_prod.product_id;
+      update branch_stock set stock_quantity = stock_quantity - v_item.quantity, updated_at = now()
+      where product_id = v_prod.product_id and branch_id = v_bid;
 
-      insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by)
-      values (v_me.store_id, v_prod.product_id, -v_item.quantity, 'sale', v_sale_id,
-              v_prod.stock_quantity - v_item.quantity, v_prod.cost_price, v_me.user_id);
+      insert into stock_movements (store_id, branch_id, product_id, change, reason, sale_id, balance, unit_cost, created_by)
+      values (v_me.store_id, v_bid, v_prod.product_id, -v_item.quantity, 'sale', v_sale_id,
+              v_bs.stock_quantity - v_item.quantity, v_bs.cost_price, v_me.user_id);
     end if;
   end loop;
 
@@ -1575,7 +1981,7 @@ $$;
 create or replace function private.shift_json(p_shift_id bigint) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'shift_id', sh.client_id, 'device_tag', sh.device_tag,
+    'shift_id', sh.client_id, 'device_tag', sh.device_tag, 'branch_id', sh.branch_id,
     'opened_at', sh.opened_at, 'opened_by_name', ob.display_name,
     'closed_at', sh.closed_at, 'closed_by_name', cb.display_name,
     'opening_cash', sh.opening_cash, 'counted_cash', sh.counted_cash, 'note', sh.note,
@@ -1632,11 +2038,13 @@ declare
 begin
   select shift_id into v_id from shifts where client_id = (p->>'client_id')::uuid;
   if v_id is null then
-    insert into shifts (store_id, client_id, device_tag, opened_by, opened_at, opening_cash)
-    values (v_me.store_id, (p->>'client_id')::uuid, v_tag, v_me.user_id, private.phone_time(p->>'opened_at'),
+    insert into shifts (store_id, branch_id, client_id, device_tag, opened_by, opened_at, opening_cash)
+    values (v_me.store_id, private.branch_for(v_me, private.branch_key(p)), (p->>'client_id')::uuid, v_tag,
+            v_me.user_id, private.phone_time(p->>'opened_at'),
             private.check_money(coalesce((p->>'opening_cash')::numeric, 0), 'เงินทอนตั้งต้น'))
     returning shift_id into v_id;
-  elsif not exists (select 1 from shifts where shift_id = v_id and store_id = v_me.store_id) then
+  elsif not exists (select 1 from shifts where shift_id = v_id and store_id = v_me.store_id
+                                           and private.sees_branch(v_me, branch_id)) then
     raise exception 'รหัสกะไม่ถูกต้อง';
   end if;
   return private.shift_json(v_id);
@@ -1650,7 +2058,8 @@ declare
   v_me    staff := private.need('sell');
   v_shift shifts%rowtype;
 begin
-  select * into v_shift from shifts where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id;
+  select * into v_shift from shifts where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id
+    and private.sees_branch(v_me, branch_id);
   if not found then
     raise exception 'ไม่พบกะนี้';
   end if;
@@ -1681,7 +2090,8 @@ declare
   v_shift shifts%rowtype;
 begin
   select * into v_shift from shifts
-  where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id for update;
+  where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id and private.sees_branch(v_me, branch_id)
+  for update;
   if not found then
     raise exception 'ไม่พบกะนี้';
   end if;
@@ -1700,15 +2110,18 @@ begin
 end $$;
 
 -- shifts_of_day: shifts opened on one Thai day, for the owner's report.
-create or replace function shifts_of_day(p_day date) returns jsonb
+-- v10: p_branch null = the caller's branch, 0 = every branch.
+drop function if exists shifts_of_day(date);
+create or replace function shifts_of_day(p_day date, p_branch bigint default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
-  v_me staff := private.need('reports');
+  v_me     staff := private.need('reports');
+  v_branch bigint := private.branch_for(v_me, p_branch, true);
 begin
   return coalesce((
     select jsonb_agg(private.shift_json(sh.shift_id) order by sh.opened_at)
     from shifts sh
-    where sh.store_id = v_me.store_id
+    where sh.store_id = v_me.store_id and (v_branch is null or sh.branch_id = v_branch)
       and sh.opened_at >= (p_day::timestamp at time zone 'Asia/Bangkok')
       and sh.opened_at <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
   ), '[]'::jsonb);
@@ -1720,11 +2133,12 @@ language plpgsql security definer set search_path = public as $$
 declare
   v_me     staff := private.need('void');
   v_status text;
+  v_branch bigint;
   v_item   record;
   v_stock  numeric;
 begin
-  select status into v_status from sales
-  where sale_id = p_sale_id and store_id = v_me.store_id for update;
+  select status, branch_id into v_status, v_branch from sales
+  where sale_id = p_sale_id and store_id = v_me.store_id and private.sees_branch(v_me, branch_id) for update;
   if v_status is null then
     raise exception 'ไม่พบรายการขาย';
   end if;
@@ -1746,11 +2160,11 @@ begin
                   where sm.sale_id = p_sale_id and sm.product_id = si.product_id and sm.reason = 'sale')
     group by si.product_id order by si.product_id
   loop
-    update products set stock_quantity = stock_quantity + v_item.quantity, updated_at = now()
-    where product_id = v_item.product_id
+    update branch_stock set stock_quantity = stock_quantity + v_item.quantity, updated_at = now()
+    where product_id = v_item.product_id and branch_id = v_branch
     returning stock_quantity into v_stock;
-    insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by)
-    values (v_me.store_id, v_item.product_id, v_item.quantity, 'void', p_sale_id, v_stock, v_item.unit_cost,
+    insert into stock_movements (store_id, branch_id, product_id, change, reason, sale_id, balance, unit_cost, created_by)
+    values (v_me.store_id, v_branch, v_item.product_id, v_item.quantity, 'void', p_sale_id, v_stock, v_item.unit_cost,
             v_me.user_id);
   end loop;
 
@@ -1816,7 +2230,8 @@ begin
   v_reason := private.clean(p->>'reason', 200, 'เหตุผล');
 
   select * into v_sale from sales
-  where sale_id = (p->>'sale_id')::bigint and store_id = v_me.store_id for update;
+  where sale_id = (p->>'sale_id')::bigint and store_id = v_me.store_id and private.sees_branch(v_me, branch_id)
+  for update;
   if not found then
     raise exception 'ไม่พบรายการขาย';
   end if;
@@ -1834,20 +2249,21 @@ begin
   if p->>'shift_id' is not null then
     begin
       select shift_id into v_shift from shifts
-      where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id and closed_at is null;
+      where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id and branch_id = v_sale.branch_id
+        and closed_at is null;
     exception when others then
       v_shift := null;
     end;
   end if;
   -- Cash comes out of a drawer: without a shift from the phone (the website,
   -- or a phone whose shift has not reached the database), use the caller's
-  -- own open shift, else the shop's only open shift.
+  -- own open shift, else the branch's only open shift (v10: at the bill's branch).
   if v_shift is null and v_pay = 'cash' then
     select shift_id into v_shift from shifts
-    where store_id = v_me.store_id and closed_at is null and opened_by = v_me.user_id
+    where branch_id = v_sale.branch_id and closed_at is null and opened_by = v_me.user_id
     order by opened_at desc limit 1;
-    if v_shift is null and (select count(*) from shifts where store_id = v_me.store_id and closed_at is null) = 1 then
-      select shift_id into v_shift from shifts where store_id = v_me.store_id and closed_at is null;
+    if v_shift is null and (select count(*) from shifts where branch_id = v_sale.branch_id and closed_at is null) = 1 then
+      select shift_id into v_shift from shifts where branch_id = v_sale.branch_id and closed_at is null;
     end if;
   end if;
 
@@ -1870,8 +2286,8 @@ begin
     raise exception 'รายการมากเกินไป';
   end if;
 
-  insert into refunds (store_id, sale_id, client_id, created_by, shift_id, reason, amount)
-  values (v_me.store_id, v_sale.sale_id, v_client, v_me.user_id, v_shift, v_reason, 0)
+  insert into refunds (store_id, branch_id, sale_id, client_id, created_by, shift_id, reason, amount)
+  values (v_me.store_id, v_sale.branch_id, v_sale.sale_id, v_client, v_me.user_id, v_shift, v_reason, 0)
   returning refund_id into v_refund;
 
   for v_req in
@@ -1905,12 +2321,13 @@ begin
     -- Stock comes back only if the sale took it out.
     if exists (select 1 from stock_movements
                where sale_id = v_sale.sale_id and product_id = v_line.product_id and reason = 'sale') then
-      update products set stock_quantity = stock_quantity + v_q, updated_at = now()
-      where product_id = v_line.product_id
+      update branch_stock set stock_quantity = stock_quantity + v_q, updated_at = now()
+      where product_id = v_line.product_id and branch_id = v_sale.branch_id
       returning stock_quantity into v_stock;
-      insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by, note)
-      values (v_me.store_id, v_line.product_id, v_q, 'refund', v_sale.sale_id, v_stock, v_line.unit_cost,
-              v_me.user_id, v_reason);
+      insert into stock_movements (store_id, branch_id, product_id, change, reason, sale_id, balance, unit_cost,
+                                   created_by, note)
+      values (v_me.store_id, v_sale.branch_id, v_line.product_id, v_q, 'refund', v_sale.sale_id, v_stock,
+              v_line.unit_cost, v_me.user_id, v_reason);
     end if;
   end loop;
 
@@ -1964,10 +2381,13 @@ exception
 end $$;
 
 -- sales_of_day: bills of one Thai day with their lines, newest first.
-create or replace function sales_of_day(p_day date) returns jsonb
+-- v10: p_branch null = the caller's branch, 0 = every branch.
+drop function if exists sales_of_day(date);
+create or replace function sales_of_day(p_day date, p_branch bigint default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
-  v_me staff := private.need('reports');
+  v_me     staff := private.need('reports');
+  v_branch bigint := private.branch_for(v_me, p_branch, true);
 begin
   return coalesce((
     select jsonb_agg(
@@ -1983,6 +2403,7 @@ begin
         'exempt_amount', s.exempt_amount, 'doc_kind', s.doc_kind, 'pos_no', s.pos_no,
         'tax_invoice', private.tax_invoice_json(s.sale_id),
         'refunded_amount', s.refunded_amount, 'refunds', private.refunds_json(s.sale_id),
+        'branch_id', s.branch_id, 'branch_name', br.name,
         'sale_items', coalesce((
           select jsonb_agg(jsonb_build_object(
             'sale_item_id', i.sale_item_id, 'sale_id', i.sale_id, 'product_id', i.product_id,
@@ -1996,7 +2417,8 @@ begin
     from sales s
     left join staff cb on cb.user_id = s.created_by
     left join staff vb on vb.user_id = s.voided_by
-    where s.store_id = v_me.store_id
+    join branches br on br.branch_id = s.branch_id
+    where s.store_id = v_me.store_id and (v_branch is null or s.branch_id = v_branch)
       and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
   ), '[]'::jsonb);
@@ -2004,15 +2426,18 @@ end $$;
 
 -- receipts_of_day: bills of one Thai day as receipts, for reprinting.
 -- Anyone who sells may see them; there are no cost prices in a receipt.
-create or replace function receipts_of_day(p_day date) returns jsonb
+-- v10: of one branch (p_branch, or the caller's).
+drop function if exists receipts_of_day(date);
+create or replace function receipts_of_day(p_day date, p_branch bigint default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
-  v_me staff := private.need('sell');
+  v_me     staff := private.need('sell');
+  v_branch bigint := private.branch_for(v_me, p_branch);
 begin
   return coalesce((
     select jsonb_agg(private.receipt_json(s.sale_id) order by s.sale_date desc)
     from sales s
-    where s.store_id = v_me.store_id
+    where s.store_id = v_me.store_id and s.branch_id = v_branch
       and s.sale_date >= (p_day::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_day + 1)::timestamp at time zone 'Asia/Bangkok')
   ), '[]'::jsonb);
@@ -2021,11 +2446,13 @@ end $$;
 -- issue_tax_invoice: a full tax invoice for one bill, for a customer who
 -- asks. p: {"buyer_name", "buyer_address", "buyer_tax_id", "buyer_branch"}.
 -- A bill has at most one live invoice; to fix one, cancel it and issue again.
+-- v10: the seller is the bill's branch, numbered per branch.
 create or replace function issue_tax_invoice(p_sale_id bigint, p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_me     staff := private.need('owner');
-  v_store  stores;
+  v_store  branches;
+  v_sname  text;
   v_sale   sales;
   v_name   text := private.clean(p->>'buyer_name', 120, 'ชื่อผู้ซื้อ');
   v_addr   text := private.clean(p->>'buyer_address', 300, 'ที่อยู่ผู้ซื้อ');
@@ -2035,20 +2462,21 @@ declare
   v_next   integer;
   v_id     bigint;
 begin
-  -- One at a time per shop, so numbers never repeat or skip. (An advisory
-  -- lock, so selling, which locks the shop row lightly, is not held up.)
-  perform pg_advisory_xact_lock(hashtext('tax_invoices'), v_me.store_id::integer);
-  select * into v_store from stores where store_id = v_me.store_id;
+  -- locked, so the bill cannot be voided while its invoice is being made
+  select * into v_sale from sales where sale_id = p_sale_id and store_id = v_me.store_id for update;
+  if not found then
+    raise exception 'ไม่พบรายการขาย';
+  end if;
+  -- One at a time per branch, so numbers never repeat or skip. (An advisory
+  -- lock, so selling is not held up.)
+  perform pg_advisory_xact_lock(hashtext('tax_invoices'), v_sale.branch_id::integer);
+  select * into v_store from branches where branch_id = v_sale.branch_id;
+  select name into v_sname from stores where store_id = v_me.store_id;
   if not v_store.vat_registered or v_store.tax_id is null then
     raise exception 'ร้านยังไม่ได้ตั้งค่า VAT';
   end if;
   if v_store.receipt_address is null then
     raise exception 'ใส่ที่อยู่ร้านในหน้า "ร้านและใบเสร็จ" ก่อนออกใบกำกับภาษี';
-  end if;
-  -- locked, so the bill cannot be voided while its invoice is being made
-  select * into v_sale from sales where sale_id = p_sale_id and store_id = v_me.store_id for update;
-  if not found then
-    raise exception 'ไม่พบรายการขาย';
   end if;
   if v_sale.status <> 'completed' then
     raise exception 'บิลนี้ถูกยกเลิกแล้ว';
@@ -2071,12 +2499,13 @@ begin
 
   v_year := (extract(year from now() at time zone 'Asia/Bangkok')::integer + 543)::text;
   select coalesce(max(split_part(invoice_no, '-', 2)::integer), 0) + 1 into v_next
-  from tax_invoices where store_id = v_me.store_id and invoice_no like v_year || '-%';
+  from tax_invoices where branch_id = v_sale.branch_id and invoice_no like v_year || '-%';
 
-  insert into tax_invoices (store_id, sale_id, invoice_no, buyer_name, buyer_address, buyer_tax_id, buyer_branch,
-                            seller_name, seller_address, seller_tax_id, seller_branch, issued_by, replaces)
-  values (v_me.store_id, p_sale_id, v_year || '-' || lpad(v_next::text, 5, '0'), v_name, v_addr, v_taxid, v_branch,
-          coalesce(v_store.receipt_name, v_store.name), v_store.receipt_address, v_store.tax_id, v_store.branch_no,
+  insert into tax_invoices (store_id, branch_id, sale_id, invoice_no, buyer_name, buyer_address, buyer_tax_id,
+                            buyer_branch, seller_name, seller_address, seller_tax_id, seller_branch, issued_by, replaces)
+  values (v_me.store_id, v_sale.branch_id, p_sale_id, v_year || '-' || lpad(v_next::text, 5, '0'), v_name, v_addr,
+          v_taxid, v_branch,
+          coalesce(v_store.receipt_name, v_sname), v_store.receipt_address, v_store.tax_id, v_store.branch_no,
           v_me.user_id,
           (select max(invoice_id) from tax_invoices where sale_id = p_sale_id and cancelled_at is not null))
   returning invoice_id into v_id;
@@ -2100,33 +2529,42 @@ begin
 end $$;
 
 -- Bills with VAT (+) and their refunds (-, on the day of the refund).
-create or replace function private.vat_events(p_store bigint, p_start timestamptz, p_end timestamptz)
+-- v10: of one branch (each branch files its own return).
+drop function if exists private.vat_events(bigint, timestamptz, timestamptz);
+create or replace function private.vat_events(p_branch bigint, p_start timestamptz, p_end timestamptz)
 returns table (at timestamptz, bills integer, total numeric, exempt numeric, base numeric, vat numeric, refunds numeric)
 language sql stable security definer set search_path = public as $$
   select s.sale_date, 1, s.total_amount, s.exempt_amount, s.vat_base, s.vat_amount, 0::numeric
   from sales s
-  where s.store_id = p_store and s.status = 'completed' and s.vat_rate is not null
+  where s.branch_id = p_branch and s.status = 'completed' and s.vat_rate is not null
     and s.sale_date >= p_start and s.sale_date < p_end
   union all
   select r.refunded_at, 0, -r.amount, -r.exempt_amount, -r.vat_base, -r.vat_amount, r.amount
   from refunds r join sales s on s.sale_id = r.sale_id
-  where r.store_id = p_store and s.status = 'completed' and s.vat_rate is not null
+  where r.branch_id = p_branch and s.status = 'completed' and s.vat_rate is not null
     and r.refunded_at >= p_start and r.refunded_at < p_end;
 $$;
 
 -- vat_report: output tax of one month (refunds of the month taken off) (for the monthly VAT return, ภ.พ.30),
 -- per Thai day, plus the full tax invoices issued that month.
-create or replace function vat_report(p_month date) returns jsonb
+-- v10: of one branch (p_branch, or the caller's), with its seller details.
+drop function if exists vat_report(date);
+create or replace function vat_report(p_month date, p_branch bigint default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
   v_me    staff := private.need('reports');
+  v_br    branches;
   v_from  date := date_trunc('month', p_month)::date;
   v_to    date := (date_trunc('month', p_month) + interval '1 month')::date;
   v_start timestamptz := v_from::timestamp at time zone 'Asia/Bangkok';
   v_end   timestamptz := v_to::timestamp at time zone 'Asia/Bangkok';
 begin
+  select * into v_br from branches where branch_id = private.branch_for(v_me, p_branch);
   return jsonb_build_object(
     'month', v_from,
+    'branch', jsonb_build_object('branch_id', v_br.branch_id, 'name', v_br.name, 'tax_id', v_br.tax_id,
+                                 'branch_no', v_br.branch_no, 'seller_name', v_br.receipt_name,
+                                 'vat_registered', v_br.vat_registered),
     'days', coalesce((
       select jsonb_agg(jsonb_build_object(
         'day', d.day, 'bills', d.bills, 'total', d.total, 'exempt', d.exempt, 'base', d.base, 'vat', d.vat,
@@ -2136,7 +2574,7 @@ begin
         select (v.at at time zone 'Asia/Bangkok')::date as day, sum(v.bills) as bills,
                sum(v.total) as total, sum(v.exempt) as exempt, sum(v.base) as base, sum(v.vat) as vat,
                sum(v.refunds) as refunds
-        from private.vat_events(v_me.store_id, v_start, v_end) v
+        from private.vat_events(v_br.branch_id, v_start, v_end) v
         group by 1
       ) d
     ), '[]'::jsonb),
@@ -2145,12 +2583,12 @@ begin
         'bills', coalesce(sum(v.bills), 0), 'total', coalesce(sum(v.total), 0), 'exempt', coalesce(sum(v.exempt), 0),
         'base', coalesce(sum(v.base), 0), 'vat', coalesce(sum(v.vat), 0), 'refunds', coalesce(sum(v.refunds), 0)
       )
-      from private.vat_events(v_me.store_id, v_start, v_end) v
+      from private.vat_events(v_br.branch_id, v_start, v_end) v
     ),
     -- bills sold while VAT was off (not in the totals above)
     'no_vat_bills', (
       select count(*) from sales s
-      where s.store_id = v_me.store_id and s.status = 'completed' and s.vat_rate is null
+      where s.branch_id = v_br.branch_id and s.status = 'completed' and s.vat_rate is null
         and s.sale_date >= v_start and s.sale_date < v_end
     ),
     'invoices', coalesce((
@@ -2160,7 +2598,7 @@ begin
         'exempt', s.exempt_amount, 'total', s.total_amount, 'cancelled', t.cancelled_at is not null
       ) order by t.invoice_no)
       from tax_invoices t join sales s on s.sale_id = t.sale_id
-      where t.store_id = v_me.store_id and t.issued_at >= v_start and t.issued_at < v_end
+      where t.branch_id = v_br.branch_id and t.issued_at >= v_start and t.issued_at < v_end
     ), '[]'::jsonb)
   );
 end $$;
@@ -2174,8 +2612,10 @@ end $$;
 -- bills/gross/discounts count on the day of the sale; refunds (v9) on the
 -- day of the refund. revenue = gross - discounts - refunds; cash and
 -- transfer are what stayed in the shop after refunds.
+-- v10: p_branch null = the caller's branch, 0 = every branch together.
 drop function if exists income_summary(date, date, text);
-create function income_summary(p_from date, p_to date, p_group text default 'day')
+drop function if exists income_summary(date, date, text, bigint);
+create function income_summary(p_from date, p_to date, p_group text default 'day', p_branch bigint default null)
 returns table (
   period    date,
   bills     integer,
@@ -2192,6 +2632,7 @@ returns table (
 language plpgsql stable security definer set search_path = public as $$
 declare
   v_me   staff := private.need('reports');
+  v_br   bigint := private.branch_for(v_me, p_branch, true);
   v_unit text := case when p_group in ('hour', 'month') then p_group else 'day' end;
   v_t0   timestamptz := p_from::timestamp at time zone 'Asia/Bangkok';
   v_t1   timestamptz := (p_to + 1)::timestamp at time zone 'Asia/Bangkok';
@@ -2201,11 +2642,13 @@ begin
     select s.sale_date as at, 1 as bills, s.subtotal as gross, s.discount_amount as discounts, 0::numeric as refunds,
            s.total_amount as revenue, s.cost_amount as cost, s.cash_amount as cash, s.transfer_amount as transfer
     from sales s
-    where s.store_id = v_me.store_id and s.status = 'completed' and s.sale_date >= v_t0 and s.sale_date < v_t1
+    where s.store_id = v_me.store_id and (v_br is null or s.branch_id = v_br)
+      and s.status = 'completed' and s.sale_date >= v_t0 and s.sale_date < v_t1
     union all
     select r.refunded_at, 0, 0, 0, r.amount, -r.amount, -r.cost_amount, -r.cash_amount, -r.transfer_amount
     from refunds r join sales s on s.sale_id = r.sale_id
-    where r.store_id = v_me.store_id and s.status = 'completed' and r.refunded_at >= v_t0 and r.refunded_at < v_t1
+    where r.store_id = v_me.store_id and (v_br is null or r.branch_id = v_br)
+      and s.status = 'completed' and r.refunded_at >= v_t0 and r.refunded_at < v_t1
   )
   select
     date_trunc(v_unit, ev.at at time zone 'Asia/Bangkok')::date,
@@ -2224,11 +2667,52 @@ begin
   order by 1, 11;
 end $$;
 
+-- branch_summary: each branch side by side between two Thai dates
+-- (inclusive), counted as income_summary counts (owner or main-branch staff
+-- who may see reports).
+create or replace function branch_summary(p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me staff := private.need('reports');
+  v_t0 timestamptz := p_from::timestamp at time zone 'Asia/Bangkok';
+  v_t1 timestamptz := (p_to + 1)::timestamp at time zone 'Asia/Bangkok';
+begin
+  if not private.at_main(v_me) then
+    raise exception 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'branch_id', b.branch_id, 'name', b.name, 'is_main', b.is_main, 'is_active', b.is_active,
+      'bills', x.bills, 'revenue', x.revenue, 'cost', x.cost, 'profit', x.revenue - x.cost,
+      'cash', x.cash, 'transfer', x.transfer, 'refunds', x.refunds
+    ) order by not b.is_main, b.name)
+    from branches b
+    cross join lateral (
+      select coalesce(sum(e.bills), 0)::int as bills, coalesce(sum(e.revenue), 0) as revenue,
+             coalesce(sum(e.cost), 0) as cost, coalesce(sum(e.cash), 0) as cash,
+             coalesce(sum(e.transfer), 0) as transfer, coalesce(sum(e.refunds), 0) as refunds
+      from (
+        select 1 as bills, s.total_amount as revenue, s.cost_amount as cost, s.cash_amount as cash,
+               s.transfer_amount as transfer, 0::numeric as refunds
+        from sales s
+        where s.branch_id = b.branch_id and s.status = 'completed' and s.sale_date >= v_t0 and s.sale_date < v_t1
+        union all
+        select 0, -r.amount, -r.cost_amount, -r.cash_amount, -r.transfer_amount, r.amount
+        from refunds r join sales s on s.sale_id = r.sale_id
+        where r.branch_id = b.branch_id and s.status = 'completed' and r.refunded_at >= v_t0 and r.refunded_at < v_t1
+      ) e
+    ) x
+    where b.store_id = v_me.store_id and (b.is_active or x.bills > 0 or x.refunds > 0)
+  ), '[]'::jsonb);
+end $$;
+
 -- stock_report: per product, what came in and went out between two Thai
 -- dates (inclusive), with opening and closing stock worked back from the
 -- current stock and the movement log.
+-- v10: p_branch null = the caller's branch, 0 = every branch together.
 drop function if exists stock_report(date, date);
-create function stock_report(p_from date, p_to date)
+drop function if exists stock_report(date, date, bigint);
+create function stock_report(p_from date, p_to date, p_branch bigint default null)
 returns table (
   product_id     bigint,
   name           text,
@@ -2249,6 +2733,7 @@ language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
 declare
   v_me staff := private.need('reports');
+  v_br bigint := private.branch_for(v_me, p_branch, true);
 begin
   return query
   with bounds as (
@@ -2272,26 +2757,37 @@ begin
       coalesce(sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
                                         and sm.reason = 'adjust'), 0) as adjusted
     from stock_movements sm cross join bounds b
-    where sm.store_id = v_me.store_id and sm.created_at >= b.t0
+    where sm.store_id = v_me.store_id and (v_br is null or sm.branch_id = v_br) and sm.created_at >= b.t0
     group by sm.product_id
+  ),
+  -- stock now, and the cost (an average when every branch is counted)
+  q as (
+    select bs.product_id, sum(bs.stock_quantity) as stock_quantity,
+           round(avg(bs.cost_price), 2) as cost_price
+    from branch_stock bs
+    where bs.store_id = v_me.store_id and (v_br is null or bs.branch_id = v_br)
+    group by bs.product_id
   )
-  select p.product_id, p.name, p.category, p.unit, p.is_active, p.cost_price,
-         p.stock_quantity - coalesce(m.after_end, 0) - coalesce(m.in_range, 0),
+  select p.product_id, p.name, p.category, p.unit, p.is_active, q.cost_price,
+         q.stock_quantity - coalesce(m.after_end, 0) - coalesce(m.in_range, 0),
          coalesce(m.received, 0), round(coalesce(m.received_value, 0), 2), coalesce(m.sold, 0),
          coalesce(m.removed, 0), round(coalesce(m.removed_value, 0), 2), coalesce(m.adjusted, 0),
-         p.stock_quantity - coalesce(m.after_end, 0)
+         q.stock_quantity - coalesce(m.after_end, 0)
   from products p
+  join q on q.product_id = p.product_id
   left join m on m.product_id = p.product_id
   where p.store_id = v_me.store_id
-    and (p.is_active or m.product_id is not null or p.stock_quantity <> 0)
+    and (p.is_active or m.product_id is not null or q.stock_quantity <> 0)
   order by p.category, p.name;
 end $$;
 
 -- product_sales: what each product sold between two Thai dates (inclusive),
 -- completed sales only. A bill discount is shared over its lines by line
 -- value, so the totals here add up to income_summary.
+-- v10: p_branch null = the caller's branch, 0 = every branch together.
 drop function if exists product_sales(date, date);
-create function product_sales(p_from date, p_to date)
+drop function if exists product_sales(date, date, bigint);
+create function product_sales(p_from date, p_to date, p_branch bigint default null)
 returns table (
   product_id bigint,
   name       text,
@@ -2307,6 +2803,7 @@ language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
 declare
   v_me staff := private.need('reports');
+  v_br bigint := private.branch_for(v_me, p_branch, true);
 begin
   return query
   with lines as (
@@ -2315,7 +2812,7 @@ begin
            si.unit_cost * si.quantity as cost
     from sale_items si
     join sales s on s.sale_id = si.sale_id
-    where s.store_id = v_me.store_id
+    where s.store_id = v_me.store_id and (v_br is null or s.branch_id = v_br)
       and s.status = 'completed'
       and s.sale_date >= (p_from::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
@@ -2327,7 +2824,7 @@ begin
     join refunds r on r.refund_id = ri.refund_id
     join sale_items si on si.sale_item_id = ri.sale_item_id
     join sales s on s.sale_id = r.sale_id
-    where r.store_id = v_me.store_id
+    where r.store_id = v_me.store_id and (v_br is null or r.branch_id = v_br)
       and s.status = 'completed'
       and r.refunded_at >= (p_from::timestamp at time zone 'Asia/Bangkok')
       and r.refunded_at <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
@@ -2404,7 +2901,8 @@ begin
                         'cancel_tax_invoice', 'vat_report',
                         'shift_open', 'shift_cash', 'shift_close', 'shifts_of_day',
                         'sales_of_day', 'income_summary', 'stock_report', 'product_sales',
-                        'refund_sale')
+                        'refund_sale', 'branch_list', 'save_branch', 'price_table', 'save_branch_prices',
+                        'branch_summary')
   loop
     execute format('revoke execute on function %s from public', f);
     if exists (select 1 from pg_roles where rolname = 'anon') then
@@ -2441,43 +2939,49 @@ begin
     grant execute on function claim_owner(text) to authenticated;
     grant execute on function staff_list() to authenticated;
     grant execute on function staff_update(uuid, text, jsonb, boolean) to authenticated;
-    grant execute on function list_products(boolean) to authenticated;
+    grant execute on function list_products(boolean, bigint) to authenticated;
     grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean, jsonb) to authenticated;
     grant execute on function archive_product(bigint) to authenticated;
     grant execute on function restore_product(bigint) to authenticated;
     grant execute on function rename_category(text, text) to authenticated;
     grant execute on function set_product_image(bigint, text) to authenticated;
-    grant execute on function receive_stock(bigint, numeric, numeric, text) to authenticated;
-    grant execute on function receive_stock_batch(jsonb, text) to authenticated;
-    grant execute on function adjust_stock(bigint, numeric, text) to authenticated;
-    grant execute on function remove_stock(bigint, numeric, text, text) to authenticated;
-    grant execute on function list_moves(date, date, bigint, text[], integer) to authenticated;
-    grant execute on function product_moves(bigint, integer) to authenticated;
+    grant execute on function receive_stock(bigint, numeric, numeric, text, bigint) to authenticated;
+    grant execute on function receive_stock_batch(jsonb, text, bigint) to authenticated;
+    grant execute on function adjust_stock(bigint, numeric, text, bigint) to authenticated;
+    grant execute on function remove_stock(bigint, numeric, text, text, bigint) to authenticated;
+    grant execute on function list_moves(date, date, bigint, text[], integer, bigint) to authenticated;
+    grant execute on function product_moves(bigint, integer, bigint) to authenticated;
     grant execute on function process_checkout(jsonb, text, numeric) to authenticated;
     grant execute on function checkout_sale(jsonb) to authenticated;
     grant execute on function save_store_settings(jsonb) to authenticated;
-    grant execute on function receipts_of_day(date) to authenticated;
+    grant execute on function receipts_of_day(date, bigint) to authenticated;
     grant execute on function register_device(text) to authenticated;
     grant execute on function device_list() to authenticated;
     grant execute on function save_device(text, text, text) to authenticated;
     grant execute on function issue_tax_invoice(bigint, jsonb) to authenticated;
     grant execute on function cancel_tax_invoice(bigint, text) to authenticated;
-    grant execute on function vat_report(date) to authenticated;
+    grant execute on function vat_report(date, bigint) to authenticated;
     grant execute on function shift_open(jsonb) to authenticated;
     grant execute on function shift_cash(jsonb) to authenticated;
     grant execute on function shift_close(jsonb) to authenticated;
-    grant execute on function shifts_of_day(date) to authenticated;
+    grant execute on function shifts_of_day(date, bigint) to authenticated;
     grant execute on function void_sale(bigint) to authenticated;
     grant execute on function refund_sale(jsonb) to authenticated;
-    grant execute on function sales_of_day(date) to authenticated;
-    grant execute on function income_summary(date, date, text) to authenticated;
-    grant execute on function stock_report(date, date) to authenticated;
-    grant execute on function product_sales(date, date) to authenticated;
+    grant execute on function sales_of_day(date, bigint) to authenticated;
+    grant execute on function income_summary(date, date, text, bigint) to authenticated;
+    grant execute on function stock_report(date, date, bigint) to authenticated;
+    grant execute on function product_sales(date, date, bigint) to authenticated;
+    grant execute on function branch_list() to authenticated;
+    grant execute on function save_branch(jsonb) to authenticated;
+    grant execute on function price_table() to authenticated;
+    grant execute on function save_branch_prices(jsonb) to authenticated;
+    grant execute on function branch_summary(date, date) to authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant usage on schema private to service_role;
     grant select, insert, update on staff to service_role;
     grant select on stores to service_role;
+    grant select on branches to service_role;
   end if;
 end $$;
 

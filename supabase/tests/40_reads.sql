@@ -18,6 +18,10 @@ do $$ begin
   perform product_moves(1);
   perform * from stock_report(current_date - 30, current_date);
   perform * from product_sales(current_date - 30, current_date);
+  perform branch_list();
+  perform price_table();
+  perform branch_summary(current_date - 30, current_date);
+  perform * from income_summary(current_date - 30, current_date, 'day', 0);
 end $$;
 commit;
 select tests.ok(true, 'all reads run in a read-only transaction');
