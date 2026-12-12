@@ -13,6 +13,7 @@ import '../outbox.dart';
 import '../shift.dart';
 import '../ui.dart';
 import 'receipt.dart';
+import 'scan.dart';
 import 'shift_sheet.dart';
 
 const _cartKey = 'stock_cart_v1';
@@ -36,6 +37,7 @@ class SellScreen extends StatefulWidget {
 
 class _SellScreenState extends State<SellScreen> {
   final search = TextEditingController();
+  final searchFocus = FocusNode();
   String category = _all;
 
   /// product_id -> quantity, in the order they were added
@@ -73,6 +75,7 @@ class _SellScreenState extends State<SellScreen> {
     Outbox.instance.removeListener(_changed);
     ShiftStore.instance.removeListener(_changed);
     search.dispose();
+    searchFocus.dispose();
     saving.dispose();
     super.dispose();
   }
@@ -142,7 +145,8 @@ class _SellScreenState extends State<SellScreen> {
     return true;
   }
 
-  void setQty(Product p, double v) {
+  /// [quiet]: no warning toast (the scan screen shows its own message).
+  void setQty(Product p, double v, {bool quiet = false}) {
     if (_busy()) return;
     // Offline the stock on this phone may be out of date, so selling more is
     // allowed (with a warning); the database flags it for a stock count.
@@ -158,7 +162,94 @@ class _SellScreenState extends State<SellScreen> {
       }
     });
     _saveCart();
-    if (p.trackStock && v > p.stock) toast(context, '${p.name} เหลือ ${qty(p.stock)} ${p.unitText}', error: true);
+    if (!quiet && p.trackStock && v > p.stock) {
+      toast(context, '${p.name} เหลือ ${qty(p.stock)} ${p.unitText}', error: true);
+    }
+  }
+
+  /// A handheld scanner was used: after each bill the search box takes the
+  /// focus back, so the next customer's first item is not lost.
+  bool _scannerUsed = false;
+
+  /// Enter in the search box: a handheld barcode scanner types the code and
+  /// presses Enter. A product's barcode (or an SKU when it is the only match)
+  /// goes into the bill and the box is emptied for the next one. The box
+  /// keeps the focus in every case (onEditingComplete does nothing).
+  void _codeTyped(String text) {
+    final code = text.trim();
+    if (code.isEmpty) return; // a scanner sending CR+LF: the second Enter
+    final q = code.toLowerCase();
+    var p = store.products.where((x) => (x.barcode ?? '').toLowerCase() == q).firstOrNull;
+    if (p == null) {
+      final hits = store.products
+          .where((x) => x.name.toLowerCase().contains(q) || (x.sku ?? '').toLowerCase() == q)
+          .toList();
+      if (hits.length == 1 && (hits.single.sku ?? '').toLowerCase() == q) p = hits.single;
+    }
+    _refocus();
+    if (p == null) {
+      // looks like a scanned code: say so, and select it so the next scan replaces it
+      if (!code.contains(' ') && code.length >= 6) {
+        toast(context, 'ไม่พบสินค้า รหัส $code', error: true);
+        search.selection = TextSelection(baseOffset: 0, extentOffset: search.text.length);
+      }
+      return;
+    }
+    _scannerUsed = true;
+    if (_busy()) return; // keep the code in the box; Enter again once saved
+    setState(search.clear);
+    tapProduct(p);
+  }
+
+  /// Puts the focus back in the search box after Enter. Some platforms close
+  /// the text input on Enter even when the box keeps the focus (the web
+  /// does), so it is let go and taken again, a frame apart.
+  void _refocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      searchFocus.unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) searchFocus.requestFocus();
+      });
+      WidgetsBinding.instance.scheduleFrame();
+    });
+  }
+
+  /// Camera scanning: each code read adds one to the bill; the camera stays
+  /// open until "เสร็จ". Products sold by weight ask for the weight afterwards.
+  Future<void> _scan() async {
+    final byWeight = <Product>[];
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ScanScreen(
+          title: 'สแกนขาย',
+          onCode: (code) {
+            final p = store.byCode(code);
+            if (p == null) return (text: 'ไม่พบสินค้า บาร์โค้ด $code', ok: false);
+            if (saving.value) return (text: 'กำลังบันทึกบิล รอสักครู่', ok: false);
+            final online = Outbox.instance.online;
+            if (p.isOut && online) return (text: '${p.name} หมดแล้ว', ok: false);
+            if (p.isKg) {
+              if (!byWeight.contains(p)) byWeight.add(p);
+              return (text: '${p.name} ขายเป็นน้ำหนัก ใส่น้ำหนักหลังกดเสร็จ', ok: true);
+            }
+            final before = cart[p.id] ?? 0;
+            // adding never lowers what is in the bill (offline it may be above the stock)
+            if (online && before >= p.sellable) {
+              return (text: '${p.name} เหลือแค่ ${qty(p.stock)} ${p.unitText} อยู่ในบิลครบแล้ว', ok: false);
+            }
+            setQty(p, before + 1, quiet: true);
+            final now = cart[p.id] ?? 0;
+            final short = p.trackStock && now > p.stock ? ' (ในเครื่องเหลือ ${qty(p.stock)})' : '';
+            return (text: '${p.name} · ในบิล ${qty(now)} ${p.unitText}$short', ok: true);
+          },
+        ),
+      ),
+    );
+    for (final p in [...byWeight]) {
+      if (!mounted) return;
+      await _amount(p);
+    }
   }
 
   void tapProduct(Product p) {
@@ -298,7 +389,10 @@ class _SellScreenState extends State<SellScreen> {
     final nav = Navigator.of(context);
     final sheet = _cartRoute;
     if (sheet != null && sheet.isActive) nav.removeRoute(sheet);
-    nav.push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true)));
+    // not waited for: saving ends now, while the receipt shows
+    nav.push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(sale: sale, justSold: true))).then((_) {
+      if (mounted && _scannerUsed) _refocus();
+    });
   }
 
   @override
@@ -311,7 +405,10 @@ class _SellScreenState extends State<SellScreen> {
         .where(
           (p) =>
               (q.isNotEmpty || category == _all || p.category == category) &&
-              (q.isEmpty || p.name.toLowerCase().contains(q) || (p.sku ?? '').toLowerCase() == q),
+              (q.isEmpty ||
+                  p.name.toLowerCase().contains(q) ||
+                  (p.sku ?? '').toLowerCase() == q ||
+                  (p.barcode ?? '').toLowerCase() == q),
         )
         .toList();
     // Sold-out products go to the end of the grid.
@@ -376,11 +473,18 @@ class _SellScreenState extends State<SellScreen> {
                     padding: EdgeInsets.symmetric(horizontal: 16),
                     child: TextField(
                       controller: search,
+                      focusNode: searchFocus,
                       onChanged: (_) => setState(() {}),
+                      onSubmitted: _codeTyped,
+                      onEditingComplete: () {},
+                      textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'ค้นหาสินค้า / รหัส',
+                        hintText: 'ค้นหาสินค้า / รหัส / บาร์โค้ด',
                         suffixIcon: search.text.isEmpty
-                            ? null
+                            ? TextButton(
+                                onPressed: saving.value ? null : _scan,
+                                child: Text('สแกน', style: TextStyle(color: brand, fontWeight: FontWeight.w600)),
+                              )
                             : TextButton(
                                 onPressed: () => setState(search.clear),
                                 child: Text('ล้าง', style: TextStyle(color: muted)),

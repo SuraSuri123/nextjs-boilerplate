@@ -11,6 +11,7 @@ import 'buy.dart';
 import 'product_edit.dart';
 import 'moves.dart';
 import 'report.dart';
+import 'scan.dart';
 
 /// The stock tab: products, movement history, buy list and monthly report.
 class StockSection extends StatefulWidget {
@@ -144,7 +145,10 @@ class _ProductsTabState extends State<ProductsTab> {
                     _ => true,
                   } &&
                   (category == null || p.category == category) &&
-                  (q.isEmpty || p.name.toLowerCase().contains(q) || (p.sku ?? '').toLowerCase().contains(q)),
+                  (q.isEmpty ||
+                      p.name.toLowerCase().contains(q) ||
+                      (p.sku ?? '').toLowerCase().contains(q) ||
+                      (p.barcode ?? '').toLowerCase() == q),
             )
             .toList()
           ..sort(
@@ -175,7 +179,18 @@ class _ProductsTabState extends State<ProductsTab> {
                       child: TextField(
                         controller: search,
                         onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(hintText: 'ค้นหาชื่อ / รหัส'),
+                        decoration: InputDecoration(
+                          hintText: 'ค้นหาชื่อ / รหัส',
+                          suffixIcon: search.text.isEmpty
+                              ? TextButton(
+                                  onPressed: () => _scan(cats),
+                                  child: Text('สแกน', style: TextStyle(color: brand, fontWeight: FontWeight.w600)),
+                                )
+                              : TextButton(
+                                  onPressed: () => setState(search.clear),
+                                  child: Text('ล้าง', style: TextStyle(color: muted)),
+                                ),
+                        ),
                       ),
                     ),
                     if (me!.canReceive)
@@ -315,6 +330,40 @@ class _ProductsTabState extends State<ProductsTab> {
         ),
       ],
     );
+  }
+
+  /// Finds a product by its barcode with the camera. Unknown: offer to add it.
+  Future<void> _scan(List<String> cats) async {
+    final code = await scanOne(context, title: 'หาสินค้าด้วยบาร์โค้ด');
+    if (code == null || !mounted) return;
+    setState(() {
+      filter = _Filter.all;
+      category = null;
+      search.text = code;
+    });
+    if (store.byCode(code) != null) return;
+    // a product no longer sold may have it (the database keeps barcodes unique)
+    try {
+      final gone = (await listHiddenProducts()).where((p) => p.barcode == code).firstOrNull;
+      if (gone != null) {
+        if (mounted) toast(context, 'บาร์โค้ด $code เป็นของ "${gone.name}" ซึ่งเลิกขายแล้ว ดูได้ที่ตัวกรอง เลิกขาย', error: true);
+        return;
+      }
+    } catch (_) {
+      // offline: go on; saving checks the barcode again
+    }
+    if (!mounted) return;
+    if (!me!.canEditProducts) {
+      toast(context, 'ไม่พบสินค้าบาร์โค้ด $code', error: true);
+      return;
+    }
+    final add = await confirm(context, 'ไม่พบสินค้าบาร์โค้ด $code\nเพิ่มเป็นสินค้าใหม่ไหม', ok: 'เพิ่มสินค้า');
+    if (!add || !mounted) return;
+    final m = await openProductEdit(context, categories: cats, barcode: code);
+    if (m != null) {
+      setState(search.clear);
+      _done(m);
+    }
   }
 
   Widget _row(Product p, bool grouped, bool withImages) {

@@ -31,6 +31,7 @@ reset role;
 update products set tile_color = 'blue', tile_shape = 'circle' where name = 'น้ำดื่ม 600 มล.';
 update products set tile_color = 'red' where name = 'โค้ก 325 มล.';
 update products set tile_color = 'amber', tile_shape = 'hexagon', barcode = '8850999320014' where name = 'กาแฟกระป๋อง';
+update products set barcode = '8851952350017' where name = 'น้ำดื่ม 600 มล.';
 select s.sale_id as demo_refund, i.sale_item_id as demo_refund_line
 from sales s join sale_items i using (sale_id) where s.receipt_no = 'DEMO-000004' \gset
 set role authenticated;
