@@ -25,6 +25,21 @@ class _SummaryScreenState extends State<SummaryScreen> {
   String month = thisMonthTH();
   bool productByDay = false;
 
+  /// v10: the branches the owner or main-branch staff can switch between.
+  List<Branch> branches = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (me?.seesAllBranches == true) {
+      branchList()
+          .then((b) {
+            if (mounted) setState(() => branches = b);
+          })
+          .catchError((_) {}); // offline: this branch only, as before
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final byDay = mode == _Mode.day || (mode == _Mode.product && productByDay);
@@ -37,6 +52,22 @@ class _SummaryScreenState extends State<SummaryScreen> {
           ),
           child: Column(
             children: [
+              if (branches.length > 1)
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: line)),
+                  ),
+                  child: TextTabs<int?>(
+                    items: [
+                      (null, me!.branchName.isEmpty ? 'สาขานี้' : me!.branchName),
+                      (0, 'ทุกสาขา'),
+                      for (final b in branches)
+                        if (b.id != me!.branchId) (b.id, b.name),
+                    ],
+                    selected: reportBranch,
+                    onTap: (v) => setState(() => reportBranch = v),
+                  ),
+                ),
               Container(
                 decoration: BoxDecoration(
                   border: Border(bottom: BorderSide(color: line)),
@@ -80,7 +111,10 @@ class _SummaryScreenState extends State<SummaryScreen> {
           ),
         ),
         Expanded(
-          child: switch (mode) {
+          // a new branch choice loads every view again
+          child: KeyedSubtree(
+            key: ValueKey('branch$reportBranch'),
+            child: switch (mode) {
             _Mode.overview => const OverviewView(),
             _Mode.day => _DayView(key: ValueKey(day), day: day),
             _Mode.month => _MonthView(
@@ -95,7 +129,8 @@ class _SummaryScreenState extends State<SummaryScreen> {
               productByDay
                   ? _ProductSales(key: ValueKey('d$day'), from: day, to: day)
                   : _ProductSales(key: ValueKey('m$month'), from: '$month-01', to: monthEnd(month)),
-          },
+            },
+          ),
         ),
       ],
     );

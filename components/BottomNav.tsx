@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation';
 const TABS = [
   { href: '/stock', label: 'สต็อก' },
   { href: '/summary', label: 'สรุปรายได้' },
+  { href: '/branches', label: 'สาขา' },
   { href: '/users', label: 'ผู้ใช้' },
 ];
 
@@ -15,7 +16,7 @@ export default function BottomNav() {
   const path = usePathname();
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
-      <div className="mx-auto grid h-14 max-w-xl grid-cols-3">
+      <div className="mx-auto grid h-14 max-w-xl grid-cols-4">
         {TABS.map(({ href, label }) => {
           const active = path.startsWith(href);
           return (

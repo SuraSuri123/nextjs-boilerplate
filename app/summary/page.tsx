@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useProfile } from '@/components/AuthGate';
+import BranchPicker from '@/components/BranchPicker';
 import ProductSales from '@/components/ProductSales';
 import { IssueTaxInvoiceSheet, TaxInvoicePrint } from '@/components/TaxInvoice';
 import { useToast } from '@/components/Toast';
 import VatReport from '@/components/VatReport';
-import { cancelTaxInvoice, incomeSummary, refundSale, salesOfDay, shiftsOfDay } from '@/lib/api';
+import { branchSummary, cancelTaxInvoice, incomeSummary, refundSale, salesOfDay, shiftsOfDay } from '@/lib/api';
+import { useReportBranch } from '@/lib/branch';
 import {
   PAYMENT_LABELS,
   UNIT_LABELS,
@@ -21,7 +23,7 @@ import {
   timeLabel,
   todayTH,
 } from '@/lib/format';
-import type { Sale, Shift, SummaryRow, TaxInvoice } from '@/types/database';
+import type { BranchTotals, Sale, Shift, SummaryRow, TaxInvoice } from '@/types/database';
 
 type Mode = 'day' | 'month' | 'product' | 'vat';
 const MODES: { key: Mode; label: string }[] = [
@@ -56,6 +58,9 @@ export default function SummaryPage() {
   const byDay = mode === 'day' || (mode === 'product' && range === 'day');
   // Always there: a shop that switched VAT off can still read its old months.
   const modes = MODES;
+  // v10: one branch, or every branch together (0)
+  const branch = useReportBranch();
+  const all = branch === 0;
 
   return (
     <>
@@ -73,6 +78,7 @@ export default function SummaryPage() {
             </button>
           ))}
         </div>
+        <BranchPicker kind="report" className="pt-2" />
         {mode === 'product' && (
           <div className="flex gap-4 pt-1">
             {(['month', 'day'] as const).map((r) => (
@@ -98,8 +104,16 @@ export default function SummaryPage() {
           />
         )}
       </header>
-      <main className="px-4 pb-4">
-        {mode === 'vat' ? (
+      <main key={`b${branch ?? 'main'}`} className="px-4 pb-4">
+        {all && mode === 'day' && <BranchCompare from={day} to={day} />}
+        {all && mode === 'month' && <BranchCompare from={`${month}-01`} to={monthEnd(month)} />}
+        {mode === 'vat' && all ? (
+          <p className="py-10 text-center text-slate-500">
+            แต่ละสาขายื่นภาษีแยกกัน
+            <br />
+            เลือกสาขาด้านบนเพื่อดูรายงานภาษีขาย
+          </p>
+        ) : mode === 'vat' ? (
           <VatReport key={month} month={month} />
         ) : mode === 'product' ? (
           byDay ? <ProductSales from={day} to={day} /> : <ProductSales from={`${month}-01`} to={monthEnd(month)} />
@@ -170,6 +184,7 @@ function Row({ label, value, tone = '' }: { label: string; value: string; tone?:
 }
 
 function DayView({ day }: { day: string }) {
+  const all = useReportBranch() === 0;
   const [totals, setTotals] = useState<SummaryRow>(EMPTY);
   const [sales, setSales] = useState<Sale[] | null>(null);
   const [shifts, setShifts] = useState<Shift[]>([]);
@@ -177,7 +192,6 @@ function DayView({ day }: { day: string }) {
   const [issuing, setIssuing] = useState<Sale | null>(null);
   const [printing, setPrinting] = useState<{ sale: Sale; invoice: TaxInvoice; original: boolean } | null>(null);
   const me = useProfile();
-  const vatShop = me.receipt?.vat_registered === true;
   const owner = me.role === 'owner'; // only the owner issues and cancels tax invoices
   const toast = useToast();
   const showToast = toast.show;
@@ -272,6 +286,7 @@ function DayView({ day }: { day: string }) {
                     {s.payment_method === 'mixed'
                       ? `สด ${baht(s.cash_amount ?? 0)} + โอน ${baht(s.transfer_amount ?? 0)}`
                       : PAYMENT_LABELS[s.payment_method]}
+                    {all && s.branch_name && <span className="ml-2 font-medium text-ink">{s.branch_name}</span>}
                     {s.offline && <span className="ml-2 text-amber-700">ออฟไลน์</span>}
                     {voided && <span className="ml-2 font-semibold text-red-600">คืนเงินแล้ว</span>}
                     {partly && <span className="ml-2 font-semibold text-red-600">คืนเงินบางส่วน</span>}
@@ -341,7 +356,7 @@ function DayView({ day }: { day: string }) {
                       </>
                     ) : (
                       <>
-                        {owner && vatShop && s.vat_rate != null && (
+                        {owner && s.vat_rate != null && (
                           <button onClick={() => setIssuing(s)} className="py-2 text-sm font-semibold text-brand">
                             ออกใบกำกับภาษีเต็มรูป
                           </button>
@@ -500,5 +515,66 @@ function MonthView({ month, onPickDay }: { month: string; onPickDay: (day: strin
         </ul>
       )}
     </>
+  );
+}
+
+/** Every branch side by side (v10), shown above the totals when "ทุกสาขา" is picked. */
+function BranchCompare({ from, to }: { from: string; to: string }) {
+  const [rows, setRows] = useState<BranchTotals[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    branchSummary(from, to)
+      .then((r) => live && setRows(r))
+      .catch((e) => live && setError(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [from, to]);
+
+  if (error) return <p className="py-3 text-sm text-red-600">โหลดยอดแต่ละสาขาไม่สำเร็จ: {error}</p>;
+  if (!rows) return <p className="py-3 text-sm text-slate-500">กำลังโหลดยอดแต่ละสาขา…</p>;
+  const best = Math.max(1, ...rows.map((r) => r.revenue));
+  return (
+    <section className="pt-3">
+      <h2 className="mb-1 font-semibold">แยกตามสาขา</h2>
+      <div className="-mx-4 overflow-x-auto">
+        <table className="rows w-full text-sm tabular-nums">
+          <thead className="text-left text-xs text-slate-500">
+            <tr>
+              <th className="px-4 py-2 font-semibold">สาขา</th>
+              <th className="px-2 py-2 text-right font-semibold">บิล</th>
+              <th className="px-2 py-2 text-right font-semibold">ยอดขาย</th>
+              <th className="py-2 pl-2 pr-4 text-right font-semibold sm:pr-2">กำไร</th>
+              <th className="hidden px-2 py-2 text-right font-semibold sm:table-cell">เงินสด</th>
+              <th className="hidden px-4 py-2 text-right font-semibold sm:table-cell">โอน</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line border-t border-line">
+            {rows.map((r) => (
+              <tr key={r.branch_id} className={r.is_active ? '' : 'text-slate-400'}>
+                <td className="px-4 py-2">
+                  <p className="font-medium">
+                    {r.name}
+                    {!r.is_active && ' (ปิดแล้ว)'}
+                  </p>
+                  <div className="mt-1 h-1.5 bg-slate-100">
+                    <div className="h-full bg-brand" style={{ width: `${(Math.max(0, r.revenue) / best) * 100}%` }} />
+                  </div>
+                </td>
+                <td className="px-2 py-2 text-right">{r.bills}</td>
+                <td className="px-2 py-2 text-right font-semibold">{baht(r.revenue)}</td>
+                <td className={`py-2 pl-2 pr-4 text-right sm:pr-2 ${r.profit < 0 ? 'text-red-600' : ''}`}>
+                  {baht(r.profit)}
+                </td>
+                <td className="hidden px-2 py-2 text-right sm:table-cell">{baht(r.cash)}</td>
+                <td className="hidden px-4 py-2 text-right sm:table-cell">{baht(r.transfer)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

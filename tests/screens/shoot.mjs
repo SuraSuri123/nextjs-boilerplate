@@ -19,7 +19,7 @@ const SIZES = [
   { name: 'tablet-landscape', width: 1024, height: 768 },
   { name: 'desktop', width: 1280, height: 800 },
 ];
-const WEB_PAGES = ['/stock', '/stock/moves', '/stock/buy', '/stock/report', '/summary', '/users'];
+const WEB_PAGES = ['/stock', '/stock/moves', '/stock/buy', '/stock/report', '/summary', '/users', '/branches', '/branches/prices'];
 
 const problems = [];
 const warnings = [];
@@ -94,6 +94,15 @@ if (WEB) {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${out}/web-${size.name}-summary-vat.png`, fullPage: true });
+    // Branches (v10): every branch together, side by side; then back to the main branch.
+    await page.evaluate(() => localStorage.setItem('branch_report_v1', '0'));
+    await page.goto(WEB + '/summary');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${out}/web-${size.name}-summary-all-branches.png`, fullPage: true });
+    const wideAll = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wideAll > 1) warnings.push(`web ${size.name} /summary all branches: ${wideAll}px wider than the screen`);
+    await page.evaluate(() => localStorage.removeItem('branch_report_v1'));
     reached();
     await ctx.close();
   }

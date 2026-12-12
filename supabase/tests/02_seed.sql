@@ -9,6 +9,14 @@ insert into staff (user_id, store_id, username, display_name, role) values
 on conflict do nothing;
 update stores set name = 'ร้านป้าแดง', receipt_address = '12 ถ.มิตรภาพ', receipt_phone = '081-234-5678',
   receipt_footer = 'ขอบคุณค่ะ' where store_id = 1;
+-- v10: receipt details live on the branch (also when seeding an older schema)
+do $$
+begin
+  if to_regclass('public.branches') is not null then
+    update branches set receipt_address = '12 ถ.มิตรภาพ', receipt_phone = '081-234-5678', receipt_footer = 'ขอบคุณค่ะ'
+    where store_id = 1 and is_main;
+  end if;
+end $$;
 insert into products (store_id, name, category, unit, price, cost_price, stock_quantity, low_stock_at)
 select 1, v.* from (values
   ('น้ำดื่ม 600 มล.', 'เครื่องดื่ม', 'item', 10, 7, 48, 10),

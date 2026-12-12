@@ -6,6 +6,7 @@ import Sheet from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import {
   createStaff,
+  listBranches,
   listDevices,
   listStaff,
   myProfile,
@@ -17,7 +18,7 @@ import {
   updateStaff,
 } from '@/lib/api';
 import { dateTimeLabel, errorText } from '@/lib/format';
-import type { PosDevice, ReceiptSettings, StaffMember, StaffPerms } from '@/types/database';
+import type { Branch, PosDevice, ReceiptSettings, StaffMember, StaffPerms } from '@/types/database';
 
 const PERM_LABELS: { key: keyof StaffPerms; label: string; hint: string }[] = [
   { key: 'can_receive', label: 'รับของเข้า', hint: 'เพิ่มสต็อกเมื่อของมาส่ง' },
@@ -51,6 +52,9 @@ export default function UsersPage() {
   const [editingTax, setEditingTax] = useState(false);
   const [devices, setDevices] = useState<PosDevice[]>([]);
   const [editingDevice, setEditingDevice] = useState<PosDevice | null>(null);
+  // v10: with more than one branch, each person and device shows where it is
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const many = branches.filter((b) => b.is_active).length > 1;
   const toast = useToast();
 
   const reloadShop = async () => {
@@ -63,6 +67,7 @@ export default function UsersPage() {
       setPeople(await listStaff());
       // devices came with v8; an older database simply has none to show
       setDevices(await listDevices().catch(() => []));
+      setBranches(await listBranches(true).catch(() => []));
       setError(null);
     } catch (e) {
       setError(errorText(e));
@@ -106,6 +111,7 @@ export default function UsersPage() {
                     {p.display_name}
                   </div>
                   <div className="text-sm text-slate-500">
+                    {many && p.branch_name && <span className="font-medium text-ink">{p.branch_name} · </span>}
                     {p.username}
                     {p.last_sign_in_at ? ` · เข้าใช้ล่าสุด ${dateTimeLabel(p.last_sign_in_at)}` : ' · ยังไม่เคยเข้าใช้'}
                   </div>
@@ -124,7 +130,7 @@ export default function UsersPage() {
 
       <section className="mt-8">
         <div className="flex items-end justify-between px-4">
-          <h2 className="group-label px-0">ร้านและใบเสร็จ</h2>
+          <h2 className="group-label px-0">ร้านและใบเสร็จ{many && ' · สาขาหลัก'}</h2>
           <button className="pb-1 text-sm font-semibold text-brand" onClick={() => setEditingShop(true)}>
             แก้ไข
           </button>
@@ -143,7 +149,7 @@ export default function UsersPage() {
 
       <section className="mt-8">
         <div className="flex items-end justify-between px-4">
-          <h2 className="group-label px-0">ภาษีมูลค่าเพิ่ม (VAT)</h2>
+          <h2 className="group-label px-0">ภาษีมูลค่าเพิ่ม (VAT){many && ' · สาขาหลัก'}</h2>
           <button className="pb-1 text-sm font-semibold text-brand" onClick={() => setEditingTax(true)}>
             แก้ไข
           </button>
@@ -163,6 +169,11 @@ export default function UsersPage() {
             <p className="text-slate-500">ร้านยังไม่ได้ตั้งค่า VAT บิลจะไม่แยกภาษี</p>
           )}
         </div>
+        {many && (
+          <p className="px-4 pt-2 text-xs text-slate-500">
+            ใบเสร็จและภาษีของสาขาอื่น ตั้งที่แท็บ &quot;สาขา&quot;
+          </p>
+        )}
       </section>
 
       <section className="mt-8">
@@ -182,6 +193,7 @@ export default function UsersPage() {
                   <div>
                     <div className="font-semibold">{d.name ?? `เครื่อง ${d.tag}`}</div>
                     <div className="text-sm text-slate-500">
+                      {many && d.branch_name && <span className="font-medium text-ink">{d.branch_name} · </span>}
                       เลขบิลขึ้นต้น {d.tag} · ใช้ล่าสุด {dateTimeLabel(d.last_seen)}
                     </div>
                   </div>
@@ -211,6 +223,7 @@ export default function UsersPage() {
       {editing && (
         <StaffSheet
           person={editing === 'new' ? null : editing}
+          branches={branches.filter((b) => b.is_active)}
           onClose={() => setEditing(null)}
           onSaved={(msg) => {
             setEditing(null);
@@ -522,11 +535,13 @@ function DeviceSheet({
 
 function StaffSheet({
   person,
+  branches,
   onClose,
   onSaved,
   onError,
 }: {
   person: StaffMember | null;
+  branches: Branch[];
   onClose: () => void;
   onSaved: (msg: string) => void;
   onError: (msg: string) => void;
@@ -535,6 +550,12 @@ function StaffSheet({
   const [username, setUsername] = useState(person?.username ?? '');
   const [pin, setPin] = useState('');
   const [perms, setPerms] = useState<StaffPerms>(person ? pick(person) : DEFAULT_PERMS);
+  const main = branches.find((b) => b.is_main);
+  // a person at a branch that was closed since shows (and saves) the main branch
+  const [branch, setBranch] = useState<number | undefined>(
+    branches.some((b) => b.branch_id === person?.branch_id) ? person?.branch_id : main?.branch_id
+  );
+  const atMain = branches.length < 2 || branch === undefined || branch === main?.branch_id;
   const [busy, setBusy] = useState(false);
 
   async function run(job: () => Promise<string>) {
@@ -553,10 +574,22 @@ function StaffSheet({
       if (!person) {
         if (!USERNAME.test(username)) throw new Error('ชื่อผู้ใช้: a-z 0-9 _ 3 ถึง 30 ตัว');
         if (!PIN.test(pin)) throw new Error('PIN ต้องเป็นตัวเลข 6 ถึง 12 หลัก');
-        await createStaff({ username, display_name: name.trim(), pin, perms });
+        if (atMain || branch === undefined) {
+          await createStaff({ username, display_name: name.trim(), pin, perms });
+        } else {
+          // Another branch: the account is made there with no extra rights,
+          // then given its rights. Should the second step fail, the person can
+          // only sell, never more.
+          const off = Object.fromEntries(Object.keys(perms).map((k) => [k, false])) as unknown as StaffPerms;
+          const made = await createStaff({ username, display_name: name.trim(), pin, perms: off, branch_id: branch });
+          await updateStaff(made.user_id, { perms: { ...perms, branch_id: branch } });
+        }
         return `เพิ่ม ${name.trim()} แล้ว`;
       }
-      await updateStaff(person.user_id, { display_name: name.trim(), perms });
+      await updateStaff(person.user_id, {
+        display_name: name.trim(),
+        perms: branch !== undefined && branch !== person.branch_id ? { ...perms, branch_id: branch } : perms,
+      });
       if (pin) {
         if (!PIN.test(pin)) throw new Error('PIN ต้องเป็นตัวเลข 6 ถึง 12 หลัก');
         await setStaffPin(person.user_id, pin);
@@ -608,6 +641,26 @@ function StaffSheet({
             onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
           />
         </label>
+
+        {branches.length > 1 && (
+          <label className="block">
+            <span className="text-sm font-medium">สาขา</span>
+            <select className="field mt-1" value={branch} onChange={(e) => setBranch(Number(e.target.value))}>
+              {branches.map((b) => (
+                <option key={b.branch_id} value={b.branch_id}>
+                  {b.name}
+                  {b.is_main ? ' (หลัก)' : ''}
+                </option>
+              ))}
+            </select>
+            {!atMain && (
+              <span className="mt-1 block text-xs text-slate-500">
+                พนักงานสาขาย่อยขายของและดูสต็อกได้เฉพาะสาขาตัวเอง รับเข้า ปรับสต็อก และแก้สินค้าไม่ได้
+                แม้จะเปิดสิทธิ์ไว้ด้านล่าง
+              </span>
+            )}
+          </label>
+        )}
 
         <div>
           <div className="text-sm font-medium">สิทธิ์ในแอพ</div>

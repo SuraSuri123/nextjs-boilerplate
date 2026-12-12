@@ -122,6 +122,24 @@ Deno.serve(async (req) => {
         role: 'staff',
       };
       for (const p of PERMS) if (typeof perms[p] === 'boolean') row[p] = perms[p];
+      // v10: the branch the person works at (left out: the main branch)
+      if (body.branch_id !== undefined && body.branch_id !== null) {
+        const branchId = Number(body.branch_id);
+        const { data: branch } = Number.isInteger(branchId)
+          ? await admin
+              .from('branches')
+              .select('branch_id')
+              .eq('branch_id', branchId)
+              .eq('store_id', me.store_id)
+              .eq('is_active', true)
+              .maybeSingle()
+          : { data: null };
+        if (!branch) {
+          await admin.auth.admin.deleteUser(created.user.id);
+          return fail(origin, 400, 'ไม่พบสาขานี้');
+        }
+        row.branch_id = branchId;
+      }
       const { error: insError } = await admin.from('staff').insert(row);
       if (insError) {
         await admin.auth.admin.deleteUser(created.user.id);

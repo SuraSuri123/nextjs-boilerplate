@@ -104,6 +104,7 @@ Future<Profile> signIn(String login, String pin, {String? captchaToken}) async {
 Future<void> signOut() async {
   final user = me?.userId ?? sessionUserId;
   me = null;
+  reportBranch = null;
   try {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_productCache);
@@ -384,17 +385,35 @@ Future<Sale> refundSale({
   return Sale.fromJson(j);
 }
 
+// ---------------------------------------------------------------------
+// Branches (v10). Selling, stock and history are always this person's own
+// branch. The owner and main-branch staff can pick which branch the
+// summary tab shows: null = their own, 0 = every branch together.
+// ---------------------------------------------------------------------
+
+int? reportBranch;
+
+Map<String, Object?> get _reportBranchParam => reportBranch == null ? const {} : {'p_branch': reportBranch};
+String get _reportBranchKey => reportBranch == null ? '' : '_b$reportBranch';
+
+/// The shop's branches this person may see (only their own for branch staff).
+Future<List<Branch>> branchList() async {
+  final data = await rpc('branch_list');
+  return _rows(data).map(Branch.fromJson).where((b) => b.isActive).toList();
+}
+
 /// Sales of one Thai day, newest first.
 Future<Fetched<Sale>> salesOfDay(String day) async {
-  final f = await _cached('sales_$day', 'sales_of_day', {'p_day': day});
+  final f = await _cached('sales_$day$_reportBranchKey', 'sales_of_day', {'p_day': day, ..._reportBranchParam});
   return Fetched(f.rows.map(Sale.fromJson).toList(), f.savedAt);
 }
 
 Future<Fetched<SummaryRow>> incomeSummary(String from, String to, String group) async {
-  final f = await _cached('income_${from}_${to}_$group', 'income_summary', {
+  final f = await _cached('income_${from}_${to}_$group$_reportBranchKey', 'income_summary', {
     'p_from': from,
     'p_to': to,
     'p_group': group,
+    ..._reportBranchParam,
   });
   return Fetched(f.rows.map(SummaryRow.fromJson).toList(), f.savedAt);
 }
@@ -425,7 +444,7 @@ Future<List<StockReportRow>> stockReport(String from, String to) async {
 }
 
 Future<List<ProductSalesRow>> productSales(String from, String to) async {
-  final data = await rpc('product_sales', {'p_from': from, 'p_to': to});
+  final data = await rpc('product_sales', {'p_from': from, 'p_to': to, ..._reportBranchParam});
   return _rows(data).map(ProductSalesRow.fromJson).toList();
 }
 

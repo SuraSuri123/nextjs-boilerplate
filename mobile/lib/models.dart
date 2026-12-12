@@ -425,6 +425,15 @@ class Profile {
   final bool canViewReports;
   final ReceiptHeader receipt;
 
+  /// v10: the branch this person works at. Older saved profiles have none:
+  /// then the shop has one branch, the main one.
+  final int? branchId;
+  final String branchName;
+  final bool branchMain;
+
+  /// The owner and main-branch staff may look at every branch.
+  final bool seesAllBranches;
+
   const Profile({
     required this.userId,
     required this.username,
@@ -439,6 +448,10 @@ class Profile {
     required this.canViewHistory,
     required this.canViewReports,
     required this.receipt,
+    this.branchId,
+    this.branchName = '',
+    this.branchMain = true,
+    this.seesAllBranches = false,
   });
 
   bool get isOwner => role == 'owner';
@@ -460,6 +473,25 @@ class Profile {
     canViewHistory: j['can_view_history'] == true,
     canViewReports: j['can_view_reports'] == true,
     receipt: ReceiptHeader.fromJson((j['receipt'] as Map?)?.cast<String, dynamic>() ?? const {}, j['store_name']),
+    branchId: (j['branch_id'] as num?)?.toInt(),
+    branchName: j['branch_name'] as String? ?? '',
+    branchMain: j['branch_main'] != false,
+    seesAllBranches: j['sees_all_branches'] == true,
+  );
+}
+
+/// One branch of the shop (branch_list).
+class Branch {
+  final int id;
+  final String name;
+  final bool isMain;
+  final bool isActive;
+  const Branch({required this.id, required this.name, this.isMain = false, this.isActive = true});
+  factory Branch.fromJson(Map<String, dynamic> j) => Branch(
+    id: (j['branch_id'] as num).toInt(),
+    name: j['name'] as String? ?? '',
+    isMain: j['is_main'] == true,
+    isActive: j['is_active'] != false,
   );
 }
 

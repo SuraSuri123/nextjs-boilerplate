@@ -9,3 +9,4 @@ select product_id as water from products where name = 'น้ำดื่ม 600
 select product_id as coke from products where name = 'โค้ก 325 มล.' \gset
 select product_id as coffee from products where name = 'กาแฟกระป๋อง' \gset
 select product_id as rice from products where name = 'ข้าวหอมมะลิ' \gset
+select branch_id as main from branches where store_id = 1 and is_main \gset

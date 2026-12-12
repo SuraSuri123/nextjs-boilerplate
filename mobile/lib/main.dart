@@ -290,7 +290,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '${me!.storeName} · ${me!.isOwner ? 'เจ้าของ' : 'พนักงาน'} · ${me!.username}',
+                [
+                  me!.storeName,
+                  if (me!.branchName.isNotEmpty) me!.branchName,
+                  me!.isOwner ? 'เจ้าของ' : 'พนักงาน',
+                  me!.username,
+                ].join(' · '),
                 style: TextStyle(color: muted),
               ),
               const SizedBox(height: 18),
@@ -334,6 +339,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               style: TextStyle(fontSize: 15, color: muted, fontWeight: FontWeight.w500),
             ),
           ),
+          // v10: staff of another branch always see where they are selling
+          if (!me!.branchMain && me!.branchName.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                me!.branchName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: muted),
+              ),
+            ),
         ],
       ),
     );

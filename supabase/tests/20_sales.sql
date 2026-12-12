@@ -13,8 +13,8 @@ select tests.throws(format($q$select checkout_sale('{"items":[{"product_id":%s,"
 select tests.throws(format($q$select checkout_sale('{"items":[{"product_id":%s,"quantity":-1}],"pay":"cash"}')$q$, :water), '%จำนวนต้องมากกว่า 0%', 'negative quantity refused');
 select tests.throws(format($q$select checkout_sale('{"items":[{"product_id":%s,"quantity":1}],"pay":"cash"}')$q$, :coffee), '%เหลือไม่พอ%', 'sold-out item refused online');
 :as_db
-select tests.eq(stock_quantity, 41.000, 'water stock after selling 7') from products where product_id = :water;
-select tests.eq(stock_quantity, 25.000, 'rice stock after selling 0.5 kg') from products where product_id = :rice;
+select tests.eq(stock_quantity, 41.000, 'water stock after selling 7') from branch_stock where branch_id = :main and product_id = :water;
+select tests.eq(stock_quantity, 25.000, 'rice stock after selling 0.5 kg') from branch_stock where branch_id = :main and product_id = :rice;
 select tests.eq((select sum(cash_amount) from sales), 69.00, 'cash part of all bills');
 select tests.eq((select sum(transfer_amount) from sales), 20.00, 'transfer part of all bills');
 select tests.eq((select count(*)::int from sales where cash_amount + transfer_amount <> total_amount), 0, 'cash + transfer = total on every bill');
@@ -24,7 +24,7 @@ select tests.eq((select count(*)::int from sales where cash_amount + transfer_am
 select tests.eq((checkout_sale(format('{"items":[{"product_id":%s,"quantity":3,"unit_price":14}],"pay":"cash","offline":true,"sold_at":"%s","client_id":"22222222-2222-4222-8222-222222222222","receipt_no":"T1-000003"}', :coffee, now() - interval '2 hours')::jsonb)->>'total_amount')::numeric,
   42.00, 'offline bill keeps the phone price');
 :as_db
-select tests.eq(stock_quantity, -3.000, 'offline oversell takes stock below zero') from products where product_id = :coffee;
+select tests.eq(stock_quantity, -3.000, 'offline oversell takes stock below zero') from branch_stock where branch_id = :main and product_id = :coffee;
 select tests.ok(check_note like '%สต็อกไม่พอ%' and offline, 'offline oversell is marked for checking') from sales where receipt_no = 'T1-000003';
 select tests.ok(sale_date < received_at, 'offline bill keeps the time it was sold') from sales where receipt_no = 'T1-000003';
 :as_staff
@@ -38,12 +38,12 @@ select tests.throws(format('select void_sale(%s)', :first_sale), '%บัญช�
 :as_owner
 select tests.lives(format('select void_sale(%s)', :first_sale), 'owner can void');
 :as_db
-select tests.eq(stock_quantity, 43.000, 'void puts water back') from products where product_id = :water;
-select tests.eq(stock_quantity, 25.500, 'void puts rice back') from products where product_id = :rice;
+select tests.eq(stock_quantity, 43.000, 'void puts water back') from branch_stock where branch_id = :main and product_id = :water;
+select tests.eq(stock_quantity, 25.500, 'void puts rice back') from branch_stock where branch_id = :main and product_id = :rice;
 :as_owner
 select tests.throws(format('select void_sale(%s)', :first_sale), '%ถูกยกเลิกไปแล้ว%', 'a bill cannot be voided twice');
 :as_db
-select tests.eq(stock_quantity, 43.000, 'second void does not add stock again') from products where product_id = :water;
+select tests.eq(stock_quantity, 43.000, 'second void does not add stock again') from branch_stock where branch_id = :main and product_id = :water;
 :as_owner
 select tests.eq((select sum(revenue) from income_summary((now() at time zone 'Asia/Bangkok')::date - 1, (now() at time zone 'Asia/Bangkok')::date, 'day')),
   90.00, 'voided bill leaves the income summary (48 + 42)');

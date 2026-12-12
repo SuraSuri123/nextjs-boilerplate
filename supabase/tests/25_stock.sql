@@ -18,8 +18,10 @@ select tests.eq((select string_agg(m->>'reason' || ':' || (m->>'change')::numeri
                  from jsonb_array_elements(list_moves((now() at time zone 'Asia/Bangkok')::date, (now() at time zone 'Asia/Bangkok')::date, :coke)) m),
   'waste:-2.000=26.000 adjust:-2.000=28.000 receive:6.000=30.000', 'movement log keeps each change and the balance after it');
 :as_db
-select tests.eq(cost_price, 9.50, 'receiving with a cost updates the cost price') from products where product_id = :coke;
-select tests.eq((select count(*)::int from products p
+select tests.eq(cost_price, 9.50, 'receiving with a cost updates the cost price')
+from branch_stock where product_id = :coke and branch_id = :main;
+select tests.eq((select count(*)::int from branch_stock p
                  where p.stock_quantity <> coalesce((select m.balance from stock_movements m
-                                                     where m.product_id = p.product_id order by m.movement_id desc limit 1), p.stock_quantity)), 0,
-  'every product''s stock matches the last balance in its log');
+                                                     where m.product_id = p.product_id and m.branch_id = p.branch_id
+                                                     order by m.movement_id desc limit 1), p.stock_quantity)), 0,
+  'every product''s stock at every branch matches the last balance in its log');
