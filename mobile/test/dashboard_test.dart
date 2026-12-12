@@ -78,4 +78,30 @@ void main() {
     });
     expect([for (final m in Metric.values) metricOf(r, m)], [90, 110, 15, 5, 40, 3]);
   });
+
+  test('just after midnight with nothing sold yet: one empty hour, no crash', () {
+    final b = buckets(OverviewRange.today, today, [], [_r('2026-12-11', 70, hour: 8)], hourNow: 0);
+    expect(b.map((x) => x.label), ['00:00']);
+    expect(b.single.now.revenue, 0);
+  });
+
+  test('yesterday up to the same time: the current hour counts in proportion', () {
+    final t = totalOf(
+      [_r('2026-12-11', 1000, hour: 13), _r('2026-12-11', 600, hour: 14)],
+      lastHour: 14,
+      lastHourShare: 6 / 60,
+    );
+    expect(t.revenue, 1060);
+  });
+
+  test('percentages: crumbs from adding are zero, huge changes are capped', () {
+    final crumbs = totalOf([_r('2026-12-11', 12.10), _r('2026-12-11', 15.20), _r('2026-12-11', -27.30)]);
+    expect(crumbs.revenue, 0);
+    expect(changeOf(50, crumbs.revenue, upIsGood: true).text, 'ใหม่');
+    expect(changeOf(5000, 1, upIsGood: true).text, '▲ >999%');
+    expect(changeOf(90, 100, upIsGood: true), (text: '▼ 10.0%', good: false));
+    expect(changeOf(90, 100, upIsGood: false).good, isTrue); // fewer refunds is good
+    expect(changeOf(-50, -100, upIsGood: true), (text: '▲ 50.0%', good: true)); // a smaller loss
+    expect(changeOf(0, 0, upIsGood: true).text, 'ไม่เปลี่ยน');
+  });
 }

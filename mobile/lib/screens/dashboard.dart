@@ -92,7 +92,8 @@ List<Bucket> buckets(
     final a = {for (final x in now) x.hour ?? 0: x};
     final b = {for (final x in before) x.hour ?? 0: x};
     final busy = [...a.keys, ...b.keys];
-    final first = math.min(busy.isEmpty ? 6 : busy.reduce(math.min), 6);
+    // from the first busy hour (6:00 at the latest, or now if earlier) to now
+    final first = math.min(math.min(busy.isEmpty ? 6 : busy.reduce(math.min), 6), hourNow);
     final last = math.max(hourNow, a.keys.isEmpty ? 0 : a.keys.reduce(math.max));
     return [
       for (var h = first; h <= last; h++)
@@ -112,6 +113,53 @@ List<Bucket> buckets(
   ];
 }
 
+/// Totals of [rows], rounded to satang (adding many doubles leaves crumbs
+/// such as -3.55e-15 that would make a percentage absurd).
+SummaryRow totalOf(Iterable<SummaryRow> rows, {double lastHourShare = 1, int? lastHour}) {
+  var t = const SummaryRow();
+  for (final x in rows) {
+    final f = lastHour != null && x.hour == lastHour ? lastHourShare : 1.0;
+    t = t + (f == 1 ? x : _scaled(x, f));
+  }
+  double r(double v) => (v * 100).round() / 100;
+  return SummaryRow(
+    bills: t.bills,
+    revenue: r(t.revenue),
+    cost: r(t.cost),
+    profit: r(t.profit),
+    cash: r(t.cash),
+    transfer: r(t.transfer),
+    gross: r(t.gross),
+    discounts: r(t.discounts),
+    refunds: r(t.refunds),
+  );
+}
+
+SummaryRow _scaled(SummaryRow x, double f) => SummaryRow(
+  period: x.period,
+  bills: (x.bills * f).round(),
+  revenue: x.revenue * f,
+  cost: x.cost * f,
+  profit: x.profit * f,
+  cash: x.cash * f,
+  transfer: x.transfer * f,
+  gross: x.gross * f,
+  discounts: x.discounts * f,
+  refunds: x.refunds * f,
+  hour: x.hour,
+);
+
+/// "▲ 12.5%", "▼ 3%", "ใหม่"… and whether it is good news (null: neither).
+({String text, bool? good}) changeOf(double now, double before, {required bool upIsGood}) {
+  if (before.abs() < 0.005) return (text: now.abs() < 0.005 ? 'ไม่เปลี่ยน' : 'ใหม่', good: null);
+  final pct = (now - before) / before.abs() * 100;
+  if (pct.abs() < 0.05) return (text: 'ไม่เปลี่ยน', good: null);
+  final up = pct > 0;
+  final a = pct.abs();
+  final n = a > 999 ? '>999' : (a >= 100 ? a.round().toString() : a.toStringAsFixed(1));
+  return (text: '${up ? '▲' : '▼'} $n%', good: up == upIsGood);
+}
+
 class OverviewView extends StatefulWidget {
   const OverviewView({super.key});
   @override
@@ -127,43 +175,69 @@ class _OverviewViewState extends State<OverviewView> {
   int? picked; // bucket under the finger
   Timer? _timer;
   int _req = 0;
-  late int _waiting = Outbox.instance.pendingSales;
-  late bool _online = netOnline.value;
+  bool _loading = false;
+  int _waiting = 0;
+  bool _online = true;
+  bool _shown = true;
+  AppLifecycleListener? _life;
 
   static const refreshEvery = Duration(seconds: 15);
 
   @override
   void initState() {
     super.initState();
+    _waiting = Outbox.instance.pendingSales;
+    _online = netOnline.value;
     _load();
     _timer = Timer.periodic(refreshEvery, (_) => _tick());
+    _life = AppLifecycleListener(onResume: () => _tick());
     Outbox.instance.addListener(_outboxChanged);
     netOnline.addListener(_netChanged);
+  }
+
+  // The sell and stock tabs keep this page alive behind them (IndexedStack):
+  // Visibility.of tells whether it is the one on screen. Shown again: refresh.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = Visibility.of(context);
+    if (shown && !_shown && now != null) _load(quiet: true);
+    _shown = shown;
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _life?.dispose();
     Outbox.instance.removeListener(_outboxChanged);
     netOnline.removeListener(_netChanged);
     super.dispose();
   }
 
-  // Only while this page is on screen (other tabs switch tickers off) and online.
+  bool get _active =>
+      mounted &&
+      _shown &&
+      netOnline.value &&
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed;
+
+  // Only while this page is on screen, the app is in front and online; one
+  // load at a time (a slow line must not start a new one every 15 s).
   void _tick() {
-    if (!mounted || !netOnline.value || !TickerMode.valuesOf(context).enabled) return;
+    if (!_active || _loading) return;
     _load(quiet: true);
   }
 
   void _outboxChanged() {
     final w = Outbox.instance.pendingSales;
-    if (w < _waiting) _load(quiet: true); // this phone's offline bills just arrived
+    final sent = w < _waiting; // this phone's offline bills just arrived
     _waiting = w;
+    if (sent && _shown) _load(quiet: true);
   }
 
   void _netChanged() {
-    if (netOnline.value && !_online) _load(quiet: true);
+    final back = netOnline.value && !_online;
     _online = netOnline.value;
+    if (back && _shown) _load(quiet: true);
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -172,9 +246,12 @@ class _OverviewViewState extends State<OverviewView> {
     if (!quiet) {
       setState(() {
         now = null;
+        before = null;
+        error = null;
         picked = null;
       });
     }
+    _loading = true;
     try {
       final r = await Future.wait([
         incomeSummary(d.from, d.to, d.group),
@@ -189,11 +266,10 @@ class _OverviewViewState extends State<OverviewView> {
       });
     } catch (e) {
       if (!mounted || req != _req) return;
-      setState(() {
-        error = errorText(e);
-        now ??= const Fetched([]);
-        before ??= const Fetched([]);
-      });
+      // keep what is on screen after a failed refresh; nothing shown yet: say so
+      setState(() => error = errorText(e));
+    } finally {
+      if (req == _req) _loading = false;
     }
   }
 
@@ -215,12 +291,20 @@ class _OverviewViewState extends State<OverviewView> {
     final today = todayTH();
     final hourNow = thaiHourNow();
     final bs = n == null || b == null ? null : buckets(range, today, n.rows, b.rows, hourNow: hourNow);
-    final totalNow = SummaryRow.sum(n?.rows ?? []);
-    // today is compared with yesterday up to the same hour, so the numbers are fair
-    final totalBefore = SummaryRow.sum([
-      for (final x in b?.rows ?? <SummaryRow>[])
-        if (range != OverviewRange.today || (x.hour ?? 0) <= hourNow) x,
-    ]);
+    final totalNow = totalOf(n?.rows ?? []);
+    // today is compared with yesterday up to the same time: earlier hours in
+    // full, the current hour in proportion to the minutes gone
+    final minute = DateTime.now().toUtc().minute;
+    final totalBefore = range == OverviewRange.today
+        ? totalOf(
+            [
+              for (final x in b?.rows ?? <SummaryRow>[])
+                if ((x.hour ?? 0) <= hourNow) x,
+            ],
+            lastHour: hourNow,
+            lastHourShare: (minute + 1) / 60,
+          )
+        : totalOf(b?.rows ?? []);
     final savedAt = n?.savedAt ?? b?.savedAt;
 
     return RefreshIndicator(
@@ -238,8 +322,15 @@ class _OverviewViewState extends State<OverviewView> {
           ),
           if (savedAt != null) SavedNote(savedAt),
           if (error != null && savedAt == null) ErrorLine('โหลดไม่สำเร็จ: $error'),
-          if (bs == null)
+          if (bs == null && error != null)
+            Padding(
+              padding: EdgeInsets.all(16),
+              child: OutlinedButton(onPressed: _load, child: Text('ลองอีกครั้ง')),
+            )
+          else if (bs == null)
             LoadingRows(count: 5)
+          else if (bs.isEmpty)
+            EmptyText('ยังไม่มีข้อมูล')
           else ...[
             _kpis(totalNow, totalBefore),
             _chartBlock(bs),
@@ -299,17 +390,9 @@ class _OverviewViewState extends State<OverviewView> {
 
   Widget _tile(Metric m, double v, double p) {
     final on = m == metric;
-    String change;
-    Color tone;
-    if (p == 0) {
-      change = v == 0 ? 'ไม่เปลี่ยน' : 'ใหม่';
-      tone = muted;
-    } else {
-      final pct = (v - p) / p.abs() * 100;
-      final up = pct >= 0;
-      change = '${up ? '▲' : '▼'} ${pct.abs() >= 100 ? pct.abs().round() : pct.abs().toStringAsFixed(1)}%';
-      tone = pct.abs() < 0.05 ? muted : ((up == _upIsGood.contains(m)) ? brand : danger);
-    }
+    final c = changeOf(v, p, upIsGood: _upIsGood.contains(m));
+    final change = c.text;
+    final tone = c.good == null ? muted : (c.good! ? brand : danger);
     return Semantics(
       button: true,
       selected: on,
@@ -347,7 +430,9 @@ class _OverviewViewState extends State<OverviewView> {
   Widget _chartBlock(List<Bucket> bs) {
     final k = (picked ?? bs.length - 1).clamp(0, bs.length - 1);
     final pick = bs[k];
-    final prevColor = isDark ? muted : faint;
+    // the period before is context: grey, thinner; checked for contrast and
+    // for telling apart from the green line in both looks
+    final prevColor = isDark ? muted : const Color(0xFF7C8794);
     Widget key(Color c, String text, {double w = 2}) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -400,6 +485,7 @@ class _OverviewViewState extends State<OverviewView> {
                       labels: [for (final x in bs) x.label],
                       picked: k,
                       money: metric != Metric.bills,
+                      whole: metric == Metric.bills,
                       colors: (line: brand, prev: prevColor, grid: line, text: muted, surface: paper, cross: inkSoft),
                     ),
                   ),
@@ -477,6 +563,9 @@ class SalesChart extends CustomPainter {
   final List<String> labels;
   final int picked;
   final bool money;
+
+  /// Counts (bills): axis numbers are whole.
+  final bool whole;
   final ({Color line, Color prev, Color grid, Color text, Color surface, Color cross}) colors;
 
   SalesChart({
@@ -485,6 +574,7 @@ class SalesChart extends CustomPainter {
     required this.labels,
     required this.picked,
     required this.money,
+    this.whole = false,
     required this.colors,
   });
 
@@ -498,8 +588,9 @@ class SalesChart extends CustomPainter {
   }
 
   /// A round top for the value axis: 1, 2 or 5 times a power of ten.
-  static double niceMax(double v) {
-    if (v <= 0) return 1;
+  static double niceMax(double v, {bool whole = false}) {
+    if (v <= 0) return whole ? 2 : 1;
+    if (whole && v <= 2) return 2;
     final p = math.pow(10, (math.log(v) / math.ln10).floor()).toDouble();
     for (final m in [1.0, 2.0, 5.0, 10.0]) {
       if (v <= m * p) return m * p;
@@ -523,12 +614,15 @@ class SalesChart extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final n = now.length;
-    if (n == 0) return;
+    if (n == 0 || before.length != n) return;
     final w = size.width - left - right, h = size.height - top - bottom;
     final hi = [...now, ...before].fold(0.0, math.max);
-    final lo = [...now, ...before].fold(0.0, math.min); // profit can go below 0
-    final top0 = niceMax(hi);
-    final bot0 = lo < 0 ? -niceMax(-lo) : 0.0;
+    final lo = [...now, ...before].fold(0.0, math.min); // profit and net can go below 0
+    // one step for both sides of zero, so the grid lines are round numbers
+    final step = niceMax(math.max(hi, -lo) / 2, whole: whole);
+    final top0 = hi <= 0 && lo < 0 ? 0.0 : step * math.max(1, (hi / step).ceil());
+    final bot0 = lo >= 0 ? 0.0 : -step * (-lo / step).ceil();
+    if (top0 == bot0) return;
     double x(int k) => left + (n == 1 ? w / 2 : w * k / (n - 1));
     double y(double v) => top + h * (1 - (v - bot0) / (top0 - bot0));
 
@@ -536,11 +630,17 @@ class SalesChart extends CustomPainter {
     final grid = Paint()
       ..color = colors.grid
       ..strokeWidth = 1;
-    for (final v in {bot0, 0.0, (top0 + bot0) / 2, top0}) {
+    final ys = <double>[];
+    final lines = ((top0 - bot0) / step).round();
+    for (var k = 0; k <= lines; k++) {
+      final v = bot0 + k * step;
       final yy = y(v).roundToDouble() + 0.5;
       canvas.drawLine(Offset(left, yy), Offset(size.width - right, yy), grid);
+      if (ys.any((o) => (o - yy).abs() < 14)) continue; // labels never overlap
+      ys.add(yy);
       final t = _text(compact(v), 11);
       t.paint(canvas, Offset(left - 6 - t.width, yy - t.height / 2));
+      t.dispose();
     }
 
     // x labels: about five, never overlapping
@@ -550,9 +650,13 @@ class SalesChart extends CustomPainter {
       if (k % every != 0 && k != n - 1) continue;
       final t = _text(labels[k], 11);
       final lx = (x(k) - t.width / 2).clamp(0.0, size.width - t.width);
-      if (lx < lastRight + 6) continue;
+      if (lx < lastRight + 6) {
+        t.dispose();
+        continue;
+      }
       t.paint(canvas, Offset(lx, size.height - bottom + 6));
       lastRight = lx + t.width;
+      t.dispose();
     }
 
     Path path(List<double> v) {
@@ -613,6 +717,7 @@ class SalesChart extends CustomPainter {
   bool shouldRepaint(SalesChart o) =>
       o.picked != picked ||
       o.money != money ||
+      o.whole != whole ||
       o.colors != colors ||
       !_same(o.now, now) ||
       !_same(o.before, before) ||

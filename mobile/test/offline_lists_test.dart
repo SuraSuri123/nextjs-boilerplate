@@ -173,4 +173,14 @@ void main() {
     expect(isConnectionError(const ApiError(400, 'x')), isFalse);
     expect(isConnectionError(Exception('HandshakeException: Connection terminated during handshake')), isTrue);
   });
+
+  test('the same answer loaded again soon is not written again', () async {
+    await LocalCopies.instance.put('income_x', [1, 2]);
+    final first = (await LocalCopies.instance.get('income_x'))!.at;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await LocalCopies.instance.put('income_x', [1, 2]);
+    expect((await LocalCopies.instance.get('income_x'))!.at, first);
+    await LocalCopies.instance.put('income_x', [1, 3]);
+    expect((await LocalCopies.instance.get('income_x'))!.data, [1, 3]);
+  });
 }
