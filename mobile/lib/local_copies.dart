@@ -6,9 +6,15 @@
 //  - the last answer the database gave for a list (bills of a day, stock
 //    history, totals), shown with its time when the internet is gone.
 // Only this phone sees them; the database stays the real record.
+//
+// They live in their own store (SharedPreferencesAsync: DataStore on
+// Android), apart from the cart, queue and shift, so their size never slows
+// the writes a sale waits for. Writes are not waited for.
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// An answer kept on the phone, and when it was loaded.
@@ -26,42 +32,55 @@ class LocalCopies {
   static const journalDays = 3;
   static const journalMax = 600;
 
-  /// Lists kept; the oldest goes first. Each at most [entryMaxChars].
-  static const answersMax = 16;
+  /// Kept answers: at most this many characters in all; the oldest go first.
+  static const answersBudget = 1500000;
   static const entryMaxChars = 400000;
 
   String? _user;
-  SharedPreferences? _prefs;
+  SharedPreferencesAsync? _store;
   List<Map<String, dynamic>> _journal = [];
 
+  /// Kept answers, oldest first: key → size in characters.
+  final Map<String, int> _index = {};
+  Timer? _journalSave;
+
+  SharedPreferencesAsync get _prefs => _store ??= SharedPreferencesAsync();
   String get _journalKey => 'journal_v1_$_user';
   String get _indexKey => 'saved_v1_$_user';
   String _answerKey(String k) => 'saved_v1_${_user}_$k';
 
   Future<void> open(String userId) async {
+    _journalSave?.cancel();
     _user = userId;
-    _prefs = await SharedPreferences.getInstance();
     _journal = [];
+    _index.clear();
     try {
-      final raw = _prefs!.getString(_journalKey);
+      final raw = await _prefs.getString(_journalKey);
       if (raw != null) _journal = (jsonDecode(raw) as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+      final ix = await _prefs.getString(_indexKey);
+      if (ix != null) _index.addAll((jsonDecode(ix) as Map).cast<String, int>());
     } catch (_) {
       // a broken copy only loses the offline view
     }
   }
 
+  /// Stops keeping anything (signed out). Answers still on their way are dropped.
   void close() {
+    _journalSave?.cancel();
     _user = null;
     _journal = [];
+    _index.clear();
   }
 
-  /// Forgets everything kept for [userId] (signing out).
+  /// Forgets everything kept for [userId] (signed out, or the account was switched off).
   Future<void> forget(String userId) async {
-    final prefs = await SharedPreferences.getInstance();
-    for (final k in prefs.getKeys().toList()) {
-      if (k == 'journal_v1_$userId' || k.startsWith('saved_v1_$userId')) await prefs.remove(k);
-    }
-    if (_user == userId) _journal = [];
+    if (_user == userId) close();
+    try {
+      final keys = await _prefs.getKeys();
+      for (final k in keys) {
+        if (k == 'journal_v1_$userId' || k.startsWith('saved_v1_$userId')) await _prefs.remove(k);
+      }
+    } catch (_) {}
   }
 
   // ---------------------------------------------------------------- own bills
@@ -69,7 +88,7 @@ class LocalCopies {
   /// Keeps [receipt] (a bill as receipt JSON) as one of this phone's bills;
   /// a newer copy of the same receipt number replaces the older one.
   /// [day] is its Thai day (yyyy-mm-dd); [oldestDay] the first day kept.
-  Future<void> keepBill(Map<String, dynamic> receipt, {required String day, required String oldestDay}) async {
+  void keepBill(Map<String, dynamic> receipt, {required String day, required String oldestDay}) {
     if (_user == null) return;
     final no = receipt['receipt_no'];
     _journal.removeWhere((e) => no != null && e['receipt_no'] == no);
@@ -78,8 +97,28 @@ class LocalCopies {
     _journal.add({...copy, '_day': day, '_at': DateTime.now().millisecondsSinceEpoch});
     _journal.removeWhere((e) => ((e['_day'] as String?) ?? '').compareTo(oldestDay) < 0);
     if (_journal.length > journalMax) _journal = _journal.sublist(_journal.length - journalMax);
+    _saveJournalSoon();
+  }
+
+  /// Forgets one of this phone's bills (one the database refused and the owner dropped).
+  void dropBill(String receiptNo) {
+    final before = _journal.length;
+    _journal.removeWhere((e) => e['receipt_no'] == receiptNo);
+    if (_journal.length != before) _saveJournalSoon();
+  }
+
+  // Several bills sent in a row are written once.
+  void _saveJournalSoon() {
+    _journalSave?.cancel();
+    _journalSave = Timer(const Duration(milliseconds: 800), flush);
+  }
+
+  /// Writes the journal now.
+  Future<void> flush() async {
+    _journalSave?.cancel();
+    if (_user == null) return;
     try {
-      await _prefs?.setString(_journalKey, jsonEncode(_journal));
+      await _prefs.setString(_journalKey, jsonEncode(_journal));
     } catch (_) {}
   }
 
@@ -89,31 +128,40 @@ class LocalCopies {
       if (e['_day'] == day) e,
   ];
 
+  /// This phone's bills kept after [after] (any day), oldest first.
+  List<Map<String, dynamic>> billsKeptAfter(DateTime after) => [
+    for (final e in _journal)
+      if (((e['_at'] as num?) ?? 0) > after.millisecondsSinceEpoch) e,
+  ];
+
   // ------------------------------------------------------------------ answers
 
   /// Keeps the database's answer for list [key].
   Future<void> put(String key, Object? data) async {
-    final prefs = _prefs;
-    if (_user == null || prefs == null) return;
+    final user = _user;
+    if (user == null) return;
     try {
       final raw = jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'data': data});
       if (raw.length > entryMaxChars) return;
-      final index = (prefs.getStringList(_indexKey) ?? [])..remove(key);
-      index.add(key);
-      while (index.length > answersMax) {
-        await prefs.remove(_answerKey(index.removeAt(0)));
+      _index.remove(key);
+      _index[key] = raw.length;
+      var total = _index.values.fold(0, (a, b) => a + b);
+      while (total > answersBudget && _index.length > 1) {
+        final oldest = _index.keys.first;
+        total -= _index.remove(oldest)!;
+        await _prefs.remove(_answerKey(oldest));
       }
-      await prefs.setString(_answerKey(key), raw);
-      await prefs.setStringList(_indexKey, index);
+      if (_user != user) return; // signed out meanwhile
+      await _prefs.setString(_answerKey(key), raw);
+      await _prefs.setString(_indexKey, jsonEncode(_index));
     } catch (_) {}
   }
 
   /// The last answer kept for [key], or null.
-  Saved? get(String key) {
-    final prefs = _prefs;
-    if (_user == null || prefs == null) return null;
+  Future<Saved?> get(String key) async {
+    if (_user == null || !_index.containsKey(key)) return null;
     try {
-      final raw = prefs.getString(_answerKey(key));
+      final raw = await _prefs.getString(_answerKey(key));
       if (raw == null) return null;
       final j = jsonDecode(raw) as Map<String, dynamic>;
       return Saved(j['data'], DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()));
@@ -121,4 +169,7 @@ class LocalCopies {
       return null;
     }
   }
+
+  @visibleForTesting
+  int get answersSize => _index.values.fold(0, (a, b) => a + b);
 }

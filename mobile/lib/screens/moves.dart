@@ -40,7 +40,7 @@ class _MovesTabState extends State<MovesTab> {
     final f = fetched;
     if (f == null) return null;
     final rs = _kinds[kind]!.$2;
-    return [if (rs == null || rs.contains('sale')) ...waitingMoves(from: from, to: to), ...f.rows];
+    return [if (rs == null || rs.contains('sale')) ...waitingMoves(from: from, to: to, sentAfter: f.savedAt), ...f.rows];
   }
 
   @override

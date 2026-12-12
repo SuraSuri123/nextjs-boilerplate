@@ -85,6 +85,9 @@ class _GateState extends State<Gate> {
   void initState() {
     super.initState();
     sub = sessionEnded.listen((_) {
+      // the account was switched off (or signed out): nothing of it stays here
+      final user = me?.userId;
+      if (user != null) LocalCopies.instance.forget(user);
       me = null;
       if (mounted) setState(() {});
     });

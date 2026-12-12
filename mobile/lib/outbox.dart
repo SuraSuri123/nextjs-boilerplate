@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'local_copies.dart';
 import 'net.dart';
 
 class OutboxItem {
@@ -159,13 +160,13 @@ class Outbox extends ChangeNotifier {
         final e = pending.first;
         try {
           final r = await _call(e);
-          if (e.kind == 'sale' && r is Map) await keepBill(r.cast<String, dynamic>());
+          if (e.kind == 'sale' && r is Map) keepBill(r.cast<String, dynamic>());
           online = true;
           pending.removeAt(0);
           sent++;
         } catch (err) {
           if (!isRefusal(err)) {
-            online = false;
+            // netOnline already says whether it was the internet or the server
             break;
           }
           e.error = errorText(err);
@@ -192,6 +193,8 @@ class Outbox extends ChangeNotifier {
 
   Future<void> dropFailed(OutboxItem e) async {
     failed.remove(e);
+    final no = e.payload['receipt_no'];
+    if (e.kind == 'sale' && no is String) LocalCopies.instance.dropBill(no);
     await _save();
     notifyListeners();
   }

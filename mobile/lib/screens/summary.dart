@@ -158,22 +158,31 @@ class _DayViewState extends State<_DayView> {
   List<Sale>? sales;
   DateTime? savedAt;
   int? busyId;
+  late int _waiting = Outbox.instance.pendingSales;
 
   @override
   void initState() {
     super.initState();
-    Outbox.instance.addListener(_redraw);
+    Outbox.instance.addListener(_outboxChanged);
     _load();
   }
 
   @override
   void dispose() {
-    Outbox.instance.removeListener(_redraw);
+    Outbox.instance.removeListener(_outboxChanged);
     super.dispose();
   }
 
-  void _redraw() {
-    if (mounted) setState(() {});
+  // A bill was sent: the database's totals now include it, so load them again.
+  void _outboxChanged() {
+    final w = Outbox.instance.pendingSales;
+    final sent = w < _waiting;
+    _waiting = w;
+    if (sent) {
+      _load();
+    } else if (mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _load() async {
@@ -205,9 +214,11 @@ class _DayViewState extends State<_DayView> {
 
   @override
   Widget build(BuildContext context) {
-    // bills sold on this phone that have not reached the database yet
-    final waiting = sales == null ? <Sale>[] : waitingBillsOf(widget.day);
-    final s = sales == null ? null : [...waiting, ...sales!];
+    // plus bills sold on this phone that the totals above do not have yet:
+    // not sent, or sent after the copy kept on the phone was loaded
+    final s = sales == null ? null : mergeOwnBills(widget.day, Fetched(sales!, savedAt));
+    final inTotals = {for (final x in sales ?? <Sale>[]) x.number};
+    final waiting = [for (final x in s ?? <Sale>[]) if (!inTotals.contains(x.number)) x];
     final waitingTotal = waiting.fold(0.0, (t, x) => t + x.total);
     return RefreshIndicator(
       color: brand,
@@ -220,7 +231,7 @@ class _DayViewState extends State<_DayView> {
             Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: Text(
-                'ยังไม่รวมบิลที่ยังไม่ซิงค์ ${waiting.length} บิล ${baht(waitingTotal)}',
+                'ยอดด้านบนยังไม่รวม ${waiting.length} บิล ${baht(waitingTotal)} ที่ขายในเครื่องนี้',
                 style: TextStyle(color: warnInk, fontWeight: FontWeight.w600, fontSize: 14),
               ),
             ),

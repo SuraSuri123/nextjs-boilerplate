@@ -108,6 +108,7 @@ Future<void> signOut() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_productCache);
     await prefs.remove(_profileKey);
+    LocalCopies.instance.close();
     if (user != null) await LocalCopies.instance.forget(user);
   } catch (_) {}
   await signOutSession();
@@ -293,14 +294,14 @@ Future<Sale> checkoutSale({
 /// The saved bill is also kept on this phone (see [keepBill]).
 Future<Sale> sendSale(Map<String, dynamic> sale) async {
   final r = (await rpc('checkout_sale', {'p_sale': sale}) as Map).cast<String, dynamic>();
-  await keepBill(r);
+  keepBill(r);
   return Sale.fromJson(r);
 }
 
 /// Keeps a bill this phone made (receipt JSON) for the offline lists.
-Future<void> keepBill(Map<String, dynamic> receipt) {
+void keepBill(Map<String, dynamic> receipt) {
   final at = receipt['sale_date'] as String?;
-  return LocalCopies.instance.keepBill(
+  LocalCopies.instance.keepBill(
     receipt,
     day: at == null ? todayTH() : thaiDayOf(at),
     oldestDay: addDays(todayTH(), 1 - LocalCopies.journalDays),
@@ -321,11 +322,11 @@ class Fetched<T> {
 Future<Fetched<Map<String, dynamic>>> _cached(String key, String fn, Map<String, Object?> params) async {
   try {
     final data = await rpc(fn, params);
-    await LocalCopies.instance.put(key, data);
+    unawaited(LocalCopies.instance.put(key, data));
     return Fetched(_rows(data));
   } catch (e) {
     if (!isConnectionError(e)) rethrow;
-    final s = LocalCopies.instance.get(key);
+    final s = await LocalCopies.instance.get(key);
     if (s == null) rethrow;
     return Fetched(_rows(s.data), s.at);
   }
@@ -366,7 +367,7 @@ Future<Sale> refundSale({
     },
   });
   final j = (r as Map).cast<String, dynamic>();
-  await keepBill(j);
+  keepBill(j);
   return Sale.fromJson(j);
 }
 
@@ -398,9 +399,11 @@ Future<Fetched<StockMove>> listMoves(String from, String to, {List<String>? reas
   return Fetched(f.rows.map(StockMove.fromJson).toList(), f.savedAt);
 }
 
+/// One product's history. Not kept on the phone (there would be one copy per
+/// product, pushing out the day's bills); sales not sent yet are added on screen.
 Future<Fetched<StockMove>> productMoves(int productId, {int limit = 50}) async {
-  final f = await _cached('pmoves_$productId', 'product_moves', {'p_product_id': productId, 'p_limit': limit});
-  return Fetched(f.rows.map(StockMove.fromJson).toList(), f.savedAt);
+  final data = await rpc('product_moves', {'p_product_id': productId, 'p_limit': limit});
+  return Fetched(_rows(data).map(StockMove.fromJson).toList());
 }
 
 Future<List<StockReportRow>> stockReport(String from, String to) async {

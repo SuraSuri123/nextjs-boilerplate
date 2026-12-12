@@ -254,11 +254,11 @@ class _SellScreenState extends State<SellScreen> {
           if (mounted) toast(context, 'บันทึกไม่สำเร็จ: ${errorText(e)}', error: true);
           return;
         }
-        if (e is! _KeepOnPhone) ob.online = false;
+        if (isConnectionError(e)) ob.online = false;
         final offline = {...payload, 'offline': true};
         await ob.add('sale', offline);
         final receipt = localSaleJson(offline);
-        await keepBill(receipt);
+        keepBill(receipt);
         sale = Sale.fromJson(receipt);
       }
       await _afterSale(sale, sold);

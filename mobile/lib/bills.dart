@@ -34,6 +34,9 @@ List<Sale> mergeOwnBills(String day, Fetched<Sale> f) {
     final no = j['receipt_no'] as String?;
     if (no == null) continue;
     final queued = waiting.contains(no);
+    // kept before sending and no longer waiting: refused by the database
+    // (it sits with the owner under ส่งไม่ได้), so it is not a sale
+    if (!queued && ((j['sale_id'] as num?) ?? 0) == 0) continue;
     final mine = Sale.fromJson({...j, '_queued': queued});
     if (!out.containsKey(no)) {
       out[no] = mine;
@@ -52,18 +55,36 @@ List<Sale> mergeOwnBills(String day, Fetched<Sale> f) {
   return [...out.values, ...unnumbered]..sort((a, b) => b.date.compareTo(a.date));
 }
 
-/// Bills not sent yet of Thai day [day], newest first.
-List<Sale> waitingBillsOf(String day) => [
-  for (final e in Outbox.instance.pending.reversed)
-    if (e.kind == 'sale' && thaiDayOf((e.payload['sold_at'] as String?) ?? DateTime.now().toUtc().toIso8601String()) == day)
-      localSale(e.payload),
-];
-
 /// Stock taken out by bills not sent yet, newest first, as history lines
 /// marked "ยังไม่ซิงค์". [from]/[to] are Thai days (inclusive); [productId]
 /// keeps one product only. Products not counted in stock leave no line.
-List<StockMove> waitingMoves({String? from, String? to, int? productId}) {
-  final out = <StockMove>[];
+/// With [sentAfter] (the time of a list kept on the phone), bills this phone
+/// sent after that time are added too, since that list does not have them.
+List<StockMove> waitingMoves({String? from, String? to, int? productId, DateTime? sentAfter}) {
+  final out = <StockMove>[], sent = <StockMove>[];
+  if (sentAfter != null) {
+    for (final j in LocalCopies.instance.billsKeptAfter(sentAfter).reversed) {
+      if (((j['sale_id'] as num?) ?? 0) == 0) continue; // not sent: comes from the queue below
+      final at = j['sale_date'] as String;
+      final day = thaiDayOf(at);
+      if ((from != null && day.compareTo(from) < 0) || (to != null && day.compareTo(to) > 0)) continue;
+      for (final it in ((j['sale_items'] as List?) ?? []).cast<Map>()) {
+        final id = (it['product_id'] as num?)?.toInt();
+        if (id == null || (productId != null && id != productId)) continue;
+        sent.add(
+          StockMove.fromJson({
+            'movement_id': 0,
+            'product_id': id,
+            'change': -n(it['quantity']),
+            'reason': 'sale',
+            'sale_id': j['sale_id'],
+            'created_at': at,
+            'products': {'name': it['product_name'], 'unit': it['unit']},
+          }),
+        );
+      }
+    }
+  }
   for (final e in Outbox.instance.pending.reversed) {
     if (e.kind != 'sale') continue;
     final at = (e.payload['sold_at'] as String?) ?? e.at;
@@ -86,7 +107,7 @@ List<StockMove> waitingMoves({String? from, String? to, int? productId}) {
       );
     }
   }
-  return out;
+  return [...out, ...sent];
 }
 
 /// What this phone prints for receipt [receiptNo], from the shop settings it

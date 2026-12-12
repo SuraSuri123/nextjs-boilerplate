@@ -384,7 +384,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
           child: list == null
               ? SingleChildScrollView(child: LoadingRows())
               : list.isEmpty
-              ? SingleChildScrollView(child: EmptyText(day == todayTH() ? 'วันนี้ยังไม่มีบิล' : 'วันนี้ไม่มีบิล'))
+              ? SingleChildScrollView(child: EmptyText(day == todayTH() ? 'วันนี้ยังไม่มีบิล' : 'ไม่มีบิลในวันนั้น'))
               : RefreshIndicator(
                   onRefresh: () => _load(quiet: true),
                   child: ListView.builder(

@@ -155,6 +155,8 @@ bool isConnectionError(Object e) =>
     e is http.ClientException ||
     e is TimeoutException ||
     e.toString().contains('SocketException') ||
+    e.toString().contains('HandshakeException') ||
+    e.toString().contains('TlsException') ||
     (e is ApiError && e.status >= 502 && e.status <= 504);
 
 Future<http.Response> _send(Future<http.Response> Function(String? token) call) async {
