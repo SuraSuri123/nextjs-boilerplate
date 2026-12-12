@@ -44,6 +44,11 @@ class LocalCopies {
   final Map<String, int> _index = {};
   Timer? _journalSave;
 
+  /// What each kept answer held and when it was written, so a list loaded
+  /// again and again (the overview every 15 s) is not written each time.
+  final Map<String, ({int hash, DateTime at})> _written = {};
+  static const rewriteUnchangedAfter = Duration(minutes: 5);
+
   SharedPreferencesAsync get _prefs => _store ??= SharedPreferencesAsync();
   String get _journalKey => 'journal_v1_$_user';
   String get _indexKey => 'saved_v1_$_user';
@@ -54,6 +59,7 @@ class LocalCopies {
     _user = userId;
     _journal = [];
     _index.clear();
+    _written.clear();
     try {
       final raw = await _prefs.getString(_journalKey);
       if (raw != null) _journal = (jsonDecode(raw) as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
@@ -70,6 +76,7 @@ class LocalCopies {
     _user = null;
     _journal = [];
     _index.clear();
+    _written.clear();
   }
 
   /// Forgets everything kept for [userId] (signed out, or the account was switched off).
@@ -141,14 +148,21 @@ class LocalCopies {
     final user = _user;
     if (user == null) return;
     try {
-      final raw = jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'data': data});
+      final body = jsonEncode(data);
+      final hash = body.hashCode, nowAt = DateTime.now();
+      final last = _written[key];
+      // the same answer as a few minutes ago: the kept copy is still right
+      if (last != null && last.hash == hash && nowAt.difference(last.at) < rewriteUnchangedAfter) return;
+      final raw = '{"at":${nowAt.millisecondsSinceEpoch},"data":$body}';
       if (raw.length > entryMaxChars) return;
+      _written[key] = (hash: hash, at: nowAt);
       _index.remove(key);
       _index[key] = raw.length;
       var total = _index.values.fold(0, (a, b) => a + b);
       while (total > answersBudget && _index.length > 1) {
         final oldest = _index.keys.first;
         total -= _index.remove(oldest)!;
+        _written.remove(oldest);
         await _prefs.remove(_answerKey(oldest));
       }
       if (_user != user) return; // signed out meanwhile

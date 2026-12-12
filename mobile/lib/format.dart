@@ -51,6 +51,9 @@ String _ymd(DateTime d) => '${d.year}-${_pad(d.month)}-${_pad(d.day)}';
 /// Today in Thailand as YYYY-MM-DD.
 String todayTH() => _ymd(_thaiNow());
 
+/// The hour (0-23) in Thailand now.
+int thaiHourNow() => _thaiNow().hour;
+
 String thisMonthTH() => todayTH().substring(0, 7);
 
 DateTime _parseYmd(String ymd) {
