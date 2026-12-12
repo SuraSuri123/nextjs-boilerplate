@@ -24,6 +24,9 @@
 --     Receipts, or abbreviated tax invoices once the Revenue Department has
 --     approved the shop's POS (a switch in shop settings), and full tax
 --     invoices on request.
+--   * v9: refunds (some or all of a bill, money and stock back, counted on
+--     the day of the refund) and products with barcode, "track stock" and
+--     how the tile looks on the sell screen.
 -- =====================================================================
 
 create table if not exists products (
@@ -84,11 +87,11 @@ create index if not exists stock_movements_date_idx on stock_movements (created_
 --   unit_cost = cost per unit at that moment, so losses and receipts have a baht value
 alter table stock_movements add column if not exists balance   numeric(12,3);
 alter table stock_movements add column if not exists unit_cost numeric(12,2);
--- Reasons: sale/void (from sales), receive, adjust (stock count), create (first stock),
+-- Reasons: sale/void/refund (from sales), receive, adjust (stock count), create (first stock),
 -- and stock taken out: waste (spoiled/expired), use (own use), lost, return (back to supplier).
 alter table stock_movements drop constraint if exists stock_movements_reason_check;
 alter table stock_movements add constraint stock_movements_reason_check
-  check (reason in ('sale', 'void', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return'));
+  check (reason in ('sale', 'void', 'refund', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return'));
 
 -- Added in v4: product photo (public URL in Supabase Storage).
 alter table products add column if not exists image_url text;
@@ -328,6 +331,70 @@ alter table tax_invoices add column if not exists cancel_reason  text;
 create unique index if not exists pos_devices_machine_key on pos_devices (store_id, machine_no) where machine_no is not null;
 alter table tax_invoices enable row level security;
 
+-- ---------------------------------------------------------------------
+-- v9: products with barcode, stock tracking switch and sell-screen tile;
+-- refunds.
+-- ---------------------------------------------------------------------
+alter table products add column if not exists barcode     text;
+-- false: sold without counting stock (e.g. ice, bags, services)
+alter table products add column if not exists track_stock boolean not null default true;
+-- Sell-screen tile: a colour and shape, or the photo.
+alter table products add column if not exists tile_mode   text not null default 'color';
+alter table products add column if not exists tile_color  text;
+alter table products add column if not exists tile_shape  text not null default 'square';
+alter table products drop constraint if exists products_barcode_check;
+alter table products add constraint products_barcode_check check (barcode ~ '^[0-9A-Za-z._-]{3,48}$');
+alter table products drop constraint if exists products_tile_mode_check;
+alter table products add constraint products_tile_mode_check check (tile_mode in ('color', 'image'));
+alter table products drop constraint if exists products_tile_color_check;
+alter table products add constraint products_tile_color_check
+  check (tile_color in ('grey', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet'));
+alter table products drop constraint if exists products_tile_shape_check;
+alter table products add constraint products_tile_shape_check
+  check (tile_shape in ('square', 'circle', 'diamond', 'hexagon'));
+create unique index if not exists products_store_barcode_key on products (store_id, barcode) where barcode is not null;
+
+-- A refund gives back some or all of one bill. It is counted on the day it
+-- happens (money leaves the drawer that day); the bill itself stays as sold.
+create table if not exists refunds (
+  refund_id       bigint generated always as identity primary key,
+  store_id        bigint not null references stores (store_id),
+  sale_id         bigint not null references sales (sale_id),
+  client_id       uuid unique,
+  refunded_at     timestamptz not null default now(),
+  created_by      uuid references auth.users (id) on delete set null,
+  shift_id        bigint references shifts (shift_id),
+  reason          text,
+  amount          numeric(12,2) not null check (amount >= 0),
+  cost_amount     numeric(12,2) not null default 0,
+  cash_amount     numeric(12,2) not null default 0 check (cash_amount >= 0),
+  transfer_amount numeric(12,2) not null default 0 check (transfer_amount >= 0),
+  vat_base        numeric(12,2) not null default 0,
+  vat_amount      numeric(12,2) not null default 0,
+  exempt_amount   numeric(12,2) not null default 0,
+  check (cash_amount + transfer_amount = amount)
+);
+create index if not exists refunds_sale_idx on refunds (sale_id);
+create index if not exists refunds_store_date_idx on refunds (store_id, refunded_at);
+create index if not exists refunds_shift_idx on refunds (shift_id);
+
+create table if not exists refund_items (
+  refund_item_id bigint generated always as identity primary key,
+  store_id       bigint not null references stores (store_id),
+  refund_id      bigint not null references refunds (refund_id) on delete cascade,
+  sale_item_id   bigint not null references sale_items (sale_item_id),
+  product_id     bigint not null references products (product_id),
+  quantity       numeric(12,3) not null check (quantity > 0),
+  amount         numeric(12,2) not null,
+  unit_cost      numeric(12,2) not null default 0
+);
+create index if not exists refund_items_refund_idx on refund_items (refund_id);
+create index if not exists refund_items_sale_item_idx on refund_items (sale_item_id);
+alter table refunds      enable row level security;
+alter table refund_items enable row level security;
+
+alter table sales add column if not exists refunded_amount numeric(12,2) not null default 0;
+
 -- The signed-in caller, or an error when they are not an active member of a shop.
 create or replace function private.me() returns staff
 language plpgsql stable security definer set search_path = public as $$
@@ -538,7 +605,7 @@ declare
 begin
   foreach r in array array['anon', 'authenticated'] loop
     if exists (select 1 from pg_roles where rolname = r) then
-      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices from %I', r);
+      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices, refunds, refund_items from %I', r);
       execute format('revoke all on all sequences in schema public from %I', r);
       execute format('revoke all on schema private from %I', r);
     end if;
@@ -793,7 +860,12 @@ returns table (
   is_active      boolean,
   created_at     timestamptz,
   updated_at     timestamptz,
-  vat_exempt     boolean
+  vat_exempt     boolean,
+  barcode        text,
+  track_stock    boolean,
+  tile_mode      text,
+  tile_color     text,
+  tile_shape     text
 )
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -807,7 +879,7 @@ begin
     select p.product_id, p.sku, p.name, p.category, p.unit, p.price,
            case when v_see_cost then p.cost_price else 0 end,
            p.stock_quantity, p.low_stock_at, p.image_url, p.is_active, p.created_at, p.updated_at,
-           p.vat_exempt
+           p.vat_exempt, p.barcode, p.track_stock, p.tile_mode, p.tile_color, p.tile_shape
     from products p
     where p.store_id = v_me.store_id and p.is_active = coalesce(p_active, true)
     order by p.name;
@@ -816,7 +888,10 @@ end $$;
 -- save_product: add (p_product_id null) or edit a product.
 -- Stock is set only when adding; afterwards use receive_stock/adjust_stock.
 -- p_vat_exempt null keeps what the product had (older apps do not send it).
+-- v9: p_tile {"barcode", "track_stock", "mode", "color", "shape"}; a key
+-- left out keeps what the product had, "barcode": "" or "color": "" clears it.
 drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric);
+drop function if exists save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean);
 create or replace function save_product(
   p_product_id   bigint,
   p_name         text,
@@ -827,11 +902,19 @@ create or replace function save_product(
   p_low_stock_at numeric default 5,
   p_sku          text default null,
   p_initial_stock numeric default 0,
-  p_vat_exempt   boolean default null
+  p_vat_exempt   boolean default null,
+  p_extra        jsonb default null
 ) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare
   v_me    staff := private.need('edit_products');
+  v_x     jsonb := coalesce(p_extra, '{}'::jsonb);
+  v_bar   text := nullif(trim(v_x->>'barcode'), '');
+  v_track boolean;
+  v_mode  text := v_x->>'mode';
+  v_color text := nullif(v_x->>'color', '');
+  v_shape text := v_x->>'shape';
+  v_old   products%rowtype;
   v_id    bigint;
   v_name  text := private.clean(p_name, 120, 'ชื่อสินค้า');
   v_cat   text := coalesce(private.clean(p_category, 60, 'หมวด'), 'ทั่วไป');
@@ -847,30 +930,68 @@ begin
   if p_unit is null or p_unit not in ('item', 'kg', 'pack') then
     raise exception 'หน่วยไม่ถูกต้อง';
   end if;
+  if jsonb_typeof(v_x) <> 'object' then
+    raise exception 'ข้อมูลสินค้าไม่ถูกต้อง';
+  end if;
+  if v_bar is not null and v_bar !~ '^[0-9A-Za-z._-]{3,48}$' then
+    raise exception 'บาร์โค้ดต้องเป็นตัวเลขหรือตัวอักษรอังกฤษ 3-48 ตัว';
+  end if;
+  begin
+    v_track := (v_x->>'track_stock')::boolean;
+  exception when others then
+    raise exception 'ข้อมูลสินค้าไม่ถูกต้อง';
+  end;
+  if v_mode is not null and v_mode not in ('color', 'image') then
+    raise exception 'รูปแบบปุ่มสินค้าไม่ถูกต้อง';
+  end if;
+  if v_color is not null and v_color not in ('grey', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet') then
+    raise exception 'สีไม่ถูกต้อง';
+  end if;
+  if v_shape is not null and v_shape not in ('square', 'circle', 'diamond', 'hexagon') then
+    raise exception 'รูปทรงไม่ถูกต้อง';
+  end if;
   if p_product_id is null then
+    v_track := coalesce(v_track, true);
+    if not v_track then
+      v_init := 0;
+    end if;
     insert into products (store_id, sku, name, category, unit, price, cost_price, low_stock_at, stock_quantity,
-                          vat_exempt)
+                          vat_exempt, barcode, track_stock, tile_mode, tile_color, tile_shape)
     values (v_me.store_id, v_sku, v_name, v_cat, p_unit, v_price, v_cost, v_low, v_init,
-            coalesce(p_vat_exempt, false))
+            coalesce(p_vat_exempt, false), v_bar, v_track, coalesce(v_mode, 'color'), v_color,
+            coalesce(v_shape, 'square'))
     returning product_id into v_id;
     if v_init <> 0 then
       insert into stock_movements (store_id, product_id, change, reason, balance, unit_cost, created_by)
       values (v_me.store_id, v_id, v_init, 'create', v_init, v_cost, v_me.user_id);
     end if;
   else
+    select * into v_old from products where product_id = p_product_id and store_id = v_me.store_id for update;
+    if not found then
+      raise exception 'ไม่พบสินค้า';
+    end if;
     update products set
       sku = v_sku, name = v_name, category = v_cat, unit = p_unit,
       price = v_price, cost_price = v_cost, low_stock_at = v_low,
-      vat_exempt = coalesce(p_vat_exempt, vat_exempt), updated_at = now()
-    where product_id = p_product_id and store_id = v_me.store_id
+      vat_exempt = coalesce(p_vat_exempt, vat_exempt),
+      barcode = case when v_x ? 'barcode' then v_bar else barcode end,
+      track_stock = coalesce(v_track, track_stock),
+      tile_mode = coalesce(v_mode, tile_mode),
+      tile_color = case when v_x ? 'color' then v_color else tile_color end,
+      tile_shape = coalesce(v_shape, tile_shape),
+      updated_at = now()
+    where product_id = p_product_id
     returning product_id into v_id;
-    if v_id is null then
-      raise exception 'ไม่พบสินค้า';
-    end if;
   end if;
   return v_id;
 exception
   when unique_violation then
+    if v_bar is not null and exists (
+      select 1 from products where store_id = v_me.store_id and barcode = v_bar
+        and product_id is distinct from p_product_id
+    ) then
+      raise exception 'บาร์โค้ด % ใช้กับสินค้าอื่นแล้ว', v_bar;
+    end if;
     raise exception 'รหัสสินค้า % มีอยู่แล้ว', v_sku;
 end $$;
 
@@ -1127,6 +1248,22 @@ language sql stable security definer set search_path = public as $$
   from tax_invoices t where t.sale_id = p_sale_id and t.cancelled_at is null;
 $$;
 
+-- The refunds of one bill, oldest first.
+create or replace function private.refunds_json(p_sale_id bigint) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'refund_id', r.refund_id, 'refunded_at', r.refunded_at, 'amount', r.amount,
+    'cash_amount', r.cash_amount, 'transfer_amount', r.transfer_amount, 'reason', r.reason,
+    'vat_amount', r.vat_amount, 'created_by_name', st.display_name,
+    'items', (select coalesce(jsonb_agg(jsonb_build_object(
+                'sale_item_id', ri.sale_item_id, 'product_id', ri.product_id,
+                'quantity', ri.quantity, 'amount', ri.amount) order by ri.refund_item_id), '[]'::jsonb)
+              from refund_items ri where ri.refund_id = r.refund_id)
+  ) order by r.refunded_at, r.refund_id), '[]'::jsonb)
+  from refunds r left join staff st on st.user_id = r.created_by
+  where r.sale_id = p_sale_id;
+$$;
+
 -- One bill as the receipt shows it (no cost prices).
 create or replace function private.receipt_json(p_sale_id bigint) returns jsonb
 language sql stable security definer set search_path = public as $$
@@ -1138,6 +1275,8 @@ language sql stable security definer set search_path = public as $$
     'offline', s.offline, 'check_note', s.check_note,
     'vat_rate', s.vat_rate, 'vat_base', s.vat_base, 'vat_amount', s.vat_amount,
     'exempt_amount', s.exempt_amount, 'doc_kind', s.doc_kind, 'pos_no', s.pos_no,
+    'refunded_amount', s.refunded_amount,
+    'refunds', private.refunds_json(s.sale_id),
     -- only the number: buyers' tax IDs and addresses stay with the owner
     'tax_invoice', (select jsonb_build_object('invoice_no', t.invoice_no) from tax_invoices t
                     where t.sale_id = s.sale_id and t.cancelled_at is null),
@@ -1298,7 +1437,7 @@ begin
     if v_prod.unit <> 'kg' and v_item.quantity <> trunc(v_item.quantity) then
       raise exception '% ต้องขายเป็นจำนวนเต็ม', v_prod.name;
     end if;
-    if v_prod.stock_quantity < v_item.quantity then
+    if v_prod.track_stock and v_prod.stock_quantity < v_item.quantity then
       if not v_offline then
         raise exception '% เหลือไม่พอ (เหลือ %)', v_prod.name, v_prod.stock_quantity;
       end if;
@@ -1333,12 +1472,15 @@ begin
     values (v_me.store_id, v_sale_id, v_prod.product_id, v_prod.name, v_prod.unit, v_item.quantity,
             v_price, v_prod.cost_price, v_line, v_ex_line);
 
-    update products set stock_quantity = stock_quantity - v_item.quantity, updated_at = now()
-    where product_id = v_prod.product_id;
+    -- Products sold without counting stock leave no stock movement.
+    if v_prod.track_stock then
+      update products set stock_quantity = stock_quantity - v_item.quantity, updated_at = now()
+      where product_id = v_prod.product_id;
 
-    insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by)
-    values (v_me.store_id, v_prod.product_id, -v_item.quantity, 'sale', v_sale_id,
-            v_prod.stock_quantity - v_item.quantity, v_prod.cost_price, v_me.user_id);
+      insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by)
+      values (v_me.store_id, v_prod.product_id, -v_item.quantity, 'sale', v_sale_id,
+              v_prod.stock_quantity - v_item.quantity, v_prod.cost_price, v_me.user_id);
+    end if;
   end loop;
 
   if v_discount > v_subtotal then
@@ -1425,7 +1567,7 @@ $$;
 -- so the phone can keep them while offline and send them later in order.
 -- ---------------------------------------------------------------------
 
--- What a shift should have in the drawer: float + cash sales + cash in - cash out.
+-- What a shift should have in the drawer: float + cash sales + cash in - cash out - cash refunds.
 create or replace function private.shift_json(p_shift_id bigint) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
@@ -1434,9 +1576,11 @@ language sql stable security definer set search_path = public as $$
     'closed_at', sh.closed_at, 'closed_by_name', cb.display_name,
     'opening_cash', sh.opening_cash, 'counted_cash', sh.counted_cash, 'note', sh.note,
     'bills', x.bills, 'sales_total', x.sales_total, 'cash_sales', x.cash_sales, 'transfer_sales', x.transfer_sales,
-    'cash_in', m.cash_in, 'cash_out', m.cash_out,
-    'expected_cash', coalesce(sh.expected_cash, sh.opening_cash + x.cash_sales + m.cash_in - m.cash_out),
-    'difference', sh.counted_cash - coalesce(sh.expected_cash, sh.opening_cash + x.cash_sales + m.cash_in - m.cash_out)
+    'cash_in', m.cash_in, 'cash_out', m.cash_out, 'cash_refunds', r.cash_refunds, 'refunds', r.refunds,
+    'expected_cash', coalesce(sh.expected_cash,
+                              sh.opening_cash + x.cash_sales + m.cash_in - m.cash_out - r.cash_refunds),
+    'difference', sh.counted_cash - coalesce(sh.expected_cash,
+                              sh.opening_cash + x.cash_sales + m.cash_in - m.cash_out - r.cash_refunds)
   )
   from shifts sh
   left join staff ob on ob.user_id = sh.opened_by
@@ -1451,6 +1595,10 @@ language sql stable security definer set search_path = public as $$
            coalesce(sum(amount) filter (where kind = 'out'), 0) as cash_out
     from shift_cash_moves where shift_id = sh.shift_id
   ) m
+  cross join lateral (
+    select coalesce(sum(cash_amount), 0) as cash_refunds, coalesce(sum(amount), 0) as refunds
+    from refunds where shift_id = sh.shift_id
+  ) r
   where sh.shift_id = p_shift_id;
 $$;
 
@@ -1582,10 +1730,17 @@ begin
   if exists (select 1 from tax_invoices where sale_id = p_sale_id and cancelled_at is null) then
     raise exception 'บิลนี้ออกใบกำกับภาษีเต็มรูปแล้ว ยกเลิกใบกำกับภาษีก่อน';
   end if;
+  if exists (select 1 from refunds where sale_id = p_sale_id) then
+    raise exception 'บิลนี้คืนเงินไปบางส่วนแล้ว ใช้คืนเงินรายการที่เหลือแทน';
+  end if;
 
+  -- Only what the sale took out of stock goes back.
   for v_item in
-    select product_id, sum(quantity) as quantity, max(unit_cost) as unit_cost from sale_items
-    where sale_id = p_sale_id group by product_id order by product_id
+    select si.product_id, sum(si.quantity) as quantity, max(si.unit_cost) as unit_cost from sale_items si
+    where si.sale_id = p_sale_id
+      and exists (select 1 from stock_movements sm
+                  where sm.sale_id = p_sale_id and sm.product_id = si.product_id and sm.reason = 'sale')
+    group by si.product_id order by si.product_id
   loop
     update products set stock_quantity = stock_quantity + v_item.quantity, updated_at = now()
     where product_id = v_item.product_id
@@ -1596,6 +1751,189 @@ begin
   end loop;
 
   update sales set status = 'voided', voided_at = now(), voided_by = v_me.user_id where sale_id = p_sale_id;
+end $$;
+
+-- refund_sale: give back some or all of a bill: money out, stock back in.
+-- p: {
+--   "sale_id": 12,
+--   "items": [{"sale_item_id": 34, "quantity": 1}, ...],  -- left out: everything not yet refunded
+--   "pay": "cash" | "transfer",   -- how the money goes back; default as the bill was paid
+--   "reason": "ของเสีย",           -- optional
+--   "client_id": "<uuid>",        -- optional; sending the same one twice refunds once
+--   "shift_id": "<uuid of the shift on the phone>"   -- optional, for the cash drawer
+-- }
+-- A line's refund is its share of what the customer really paid (after the
+-- bill discount). The last refund of a bill takes whatever is left, so the
+-- refunds of a bill always add up to exactly what it cost.
+-- Needs the internet: the phone never refunds on its own.
+create or replace function refund_sale(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me      staff := private.need('void');
+  v_sale    sales%rowtype;
+  v_client  uuid;
+  v_old     refunds%rowtype;
+  v_reason  text;
+  v_pay     text;
+  v_items   jsonb := p->'items';
+  v_req     record;
+  v_line    sale_items%rowtype;
+  v_left    numeric;
+  v_amount  numeric;
+  v_total   numeric := 0;
+  v_cost    numeric := 0;
+  v_exempt  numeric := 0;
+  v_vat     numeric := 0;
+  v_refund  bigint;
+  v_shift   bigint;
+  v_stock   numeric;
+  v_lines   integer := 0;
+  v_rest    numeric;
+begin
+  if jsonb_typeof(p) is distinct from 'object' then
+    raise exception 'ข้อมูลการคืนเงินไม่ถูกต้อง';
+  end if;
+  begin
+    v_client := (p->>'client_id')::uuid;
+  exception when others then
+    raise exception 'รหัสรายการไม่ถูกต้อง';
+  end;
+  if v_client is not null then
+    select * into v_old from refunds where client_id = v_client;
+    if found then
+      if v_old.store_id <> v_me.store_id then
+        raise exception 'รหัสรายการไม่ถูกต้อง';
+      end if;
+      return private.receipt_json(v_old.sale_id) || jsonb_build_object('duplicate', true);
+    end if;
+  end if;
+  v_reason := private.clean(p->>'reason', 200, 'เหตุผล');
+
+  select * into v_sale from sales
+  where sale_id = (p->>'sale_id')::bigint and store_id = v_me.store_id for update;
+  if not found then
+    raise exception 'ไม่พบรายการขาย';
+  end if;
+  if v_sale.status <> 'completed' then
+    raise exception 'บิลนี้ถูกยกเลิกไปแล้ว';
+  end if;
+  if exists (select 1 from tax_invoices where sale_id = v_sale.sale_id and cancelled_at is null) then
+    raise exception 'บิลนี้ออกใบกำกับภาษีเต็มรูปแล้ว ยกเลิกใบกำกับภาษีก่อน';
+  end if;
+
+  v_pay := coalesce(p->>'pay', case when v_sale.payment_method = 'transfer' then 'transfer' else 'cash' end);
+  if v_pay not in ('cash', 'transfer') then
+    raise exception 'วิธีคืนเงินไม่ถูกต้อง';
+  end if;
+  if p->>'shift_id' is not null then
+    begin
+      select shift_id into v_shift from shifts
+      where client_id = (p->>'shift_id')::uuid and store_id = v_me.store_id and closed_at is null;
+    exception when others then
+      v_shift := null;
+    end;
+  end if;
+
+  if v_items is null or jsonb_typeof(v_items) = 'null' then
+    -- everything not yet refunded
+    select coalesce(jsonb_agg(jsonb_build_object('sale_item_id', si.sale_item_id,
+             'quantity', si.quantity - coalesce((select sum(ri.quantity) from refund_items ri
+                                                 where ri.sale_item_id = si.sale_item_id), 0))), '[]'::jsonb)
+    into v_items
+    from sale_items si where si.sale_id = v_sale.sale_id
+      and si.quantity > coalesce((select sum(ri.quantity) from refund_items ri where ri.sale_item_id = si.sale_item_id), 0);
+  end if;
+  if jsonb_typeof(v_items) <> 'array' then
+    raise exception 'ข้อมูลการคืนเงินไม่ถูกต้อง';
+  end if;
+  if jsonb_array_length(v_items) = 0 then
+    raise exception 'ไม่มีรายการที่จะคืน';
+  end if;
+  if jsonb_array_length(v_items) > 200 then
+    raise exception 'รายการมากเกินไป';
+  end if;
+
+  insert into refunds (store_id, sale_id, client_id, created_by, shift_id, reason, amount)
+  values (v_me.store_id, v_sale.sale_id, v_client, v_me.user_id, v_shift, v_reason, 0)
+  returning refund_id into v_refund;
+
+  for v_req in
+    select (e->>'sale_item_id')::bigint as sale_item_id, sum((e->>'quantity')::numeric) as quantity
+    from jsonb_array_elements(v_items) e group by 1 order by 1
+  loop
+    perform private.check_qty(v_req.quantity);
+    select * into v_line from sale_items where sale_item_id = v_req.sale_item_id and sale_id = v_sale.sale_id;
+    if not found then
+      raise exception 'ไม่พบรายการในบิลนี้';
+    end if;
+    if v_line.unit <> 'kg' and v_req.quantity <> trunc(v_req.quantity) then
+      raise exception '% ต้องคืนเป็นจำนวนเต็ม', v_line.product_name;
+    end if;
+    v_left := v_line.quantity - coalesce((select sum(quantity) from refund_items where sale_item_id = v_line.sale_item_id), 0);
+    if v_req.quantity > v_left then
+      raise exception '% คืนได้อีกไม่เกิน %', v_line.product_name, v_left;
+    end if;
+    v_amount := case when v_sale.subtotal > 0
+                     then round(v_line.subtotal * v_sale.total_amount / v_sale.subtotal * v_req.quantity / v_line.quantity, 2)
+                     else 0 end;
+    insert into refund_items (store_id, refund_id, sale_item_id, product_id, quantity, amount, unit_cost)
+    values (v_me.store_id, v_refund, v_line.sale_item_id, v_line.product_id, v_req.quantity, v_amount, v_line.unit_cost);
+    v_total := v_total + v_amount;
+    v_cost := v_cost + round(v_line.unit_cost * v_req.quantity, 2);
+    if v_line.vat_exempt then
+      v_exempt := v_exempt + v_amount;
+    end if;
+    v_lines := v_lines + 1;
+
+    -- Stock comes back only if the sale took it out.
+    if exists (select 1 from stock_movements
+               where sale_id = v_sale.sale_id and product_id = v_line.product_id and reason = 'sale') then
+      update products set stock_quantity = stock_quantity + v_req.quantity, updated_at = now()
+      where product_id = v_line.product_id
+      returning stock_quantity into v_stock;
+      insert into stock_movements (store_id, product_id, change, reason, sale_id, balance, unit_cost, created_by, note)
+      values (v_me.store_id, v_line.product_id, v_req.quantity, 'refund', v_sale.sale_id, v_stock, v_line.unit_cost,
+              v_me.user_id, v_reason);
+    end if;
+  end loop;
+
+  -- The bill is now fully refunded: the money back is exactly what is left.
+  if not exists (
+    select 1 from sale_items si where si.sale_id = v_sale.sale_id
+      and si.quantity > coalesce((select sum(ri.quantity) from refund_items ri where ri.sale_item_id = si.sale_item_id), 0)
+  ) then
+    v_rest := v_sale.total_amount - v_sale.refunded_amount;
+    if v_rest <> v_total then
+      v_exempt := v_sale.exempt_amount - coalesce((select sum(exempt_amount) from refunds
+                                                   where sale_id = v_sale.sale_id and refund_id <> v_refund), 0);
+      v_total := v_rest;
+    end if;
+  end if;
+  if v_total > v_sale.total_amount - v_sale.refunded_amount then
+    v_total := v_sale.total_amount - v_sale.refunded_amount;
+  end if;
+  if v_sale.vat_rate is not null then
+    v_vat := round((v_total - v_exempt) * v_sale.vat_rate / (100 + v_sale.vat_rate), 2);
+  else
+    v_exempt := 0;
+  end if;
+
+  -- keep the lines adding up to the refund (rounding goes on the biggest line)
+  update refund_items set amount = amount + (v_total - (select sum(amount) from refund_items where refund_id = v_refund))
+  where refund_item_id = (select refund_item_id from refund_items where refund_id = v_refund
+                          order by amount desc, refund_item_id limit 1);
+  update refunds set
+    amount = v_total,
+    cost_amount = v_cost,
+    cash_amount = case when v_pay = 'cash' then v_total else 0 end,
+    transfer_amount = case when v_pay = 'transfer' then v_total else 0 end,
+    exempt_amount = v_exempt,
+    vat_amount = v_vat,
+    vat_base = case when v_sale.vat_rate is not null then v_total - v_exempt - v_vat else 0 end
+  where refund_id = v_refund;
+  update sales set refunded_amount = refunded_amount + v_total where sale_id = v_sale.sale_id;
+
+  return private.receipt_json(v_sale.sale_id) || jsonb_build_object('duplicate', false, 'refund_id', v_refund);
 end $$;
 
 -- sales_of_day: bills of one Thai day with their lines, newest first.
@@ -1617,6 +1955,7 @@ begin
         'vat_rate', s.vat_rate, 'vat_base', s.vat_base, 'vat_amount', s.vat_amount,
         'exempt_amount', s.exempt_amount, 'doc_kind', s.doc_kind, 'pos_no', s.pos_no,
         'tax_invoice', private.tax_invoice_json(s.sale_id),
+        'refunded_amount', s.refunded_amount, 'refunds', private.refunds_json(s.sale_id),
         'sale_items', coalesce((
           select jsonb_agg(jsonb_build_object(
             'sale_item_id', i.sale_item_id, 'sale_id', i.sale_id, 'product_id', i.product_id,
@@ -1730,7 +2069,22 @@ begin
   end if;
 end $$;
 
--- vat_report: output tax of one month (for the monthly VAT return, ภ.พ.30),
+-- Bills with VAT (+) and their refunds (-, on the day of the refund).
+create or replace function private.vat_events(p_store bigint, p_start timestamptz, p_end timestamptz)
+returns table (at timestamptz, bills integer, total numeric, exempt numeric, base numeric, vat numeric, refunds numeric)
+language sql stable security definer set search_path = public as $$
+  select s.sale_date, 1, s.total_amount, s.exempt_amount, s.vat_base, s.vat_amount, 0::numeric
+  from sales s
+  where s.store_id = p_store and s.status = 'completed' and s.vat_rate is not null
+    and s.sale_date >= p_start and s.sale_date < p_end
+  union all
+  select r.refunded_at, 0, -r.amount, -r.exempt_amount, -r.vat_base, -r.vat_amount, r.amount
+  from refunds r join sales s on s.sale_id = r.sale_id
+  where r.store_id = p_store and s.status = 'completed' and s.vat_rate is not null
+    and r.refunded_at >= p_start and r.refunded_at < p_end;
+$$;
+
+-- vat_report: output tax of one month (refunds of the month taken off) (for the monthly VAT return, ภ.พ.30),
 -- per Thai day, plus the full tax invoices issued that month.
 create or replace function vat_report(p_month date) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -1745,26 +2099,23 @@ begin
     'month', v_from,
     'days', coalesce((
       select jsonb_agg(jsonb_build_object(
-        'day', d.day, 'bills', d.bills, 'total', d.total, 'exempt', d.exempt, 'base', d.base, 'vat', d.vat
+        'day', d.day, 'bills', d.bills, 'total', d.total, 'exempt', d.exempt, 'base', d.base, 'vat', d.vat,
+        'refunds', d.refunds
       ) order by d.day)
       from (
-        select (s.sale_date at time zone 'Asia/Bangkok')::date as day, count(*) as bills,
-               sum(s.total_amount) as total, sum(s.exempt_amount) as exempt,
-               sum(s.vat_base) as base, sum(s.vat_amount) as vat
-        from sales s
-        where s.store_id = v_me.store_id and s.status = 'completed' and s.vat_rate is not null
-          and s.sale_date >= v_start and s.sale_date < v_end
+        select (v.at at time zone 'Asia/Bangkok')::date as day, sum(v.bills) as bills,
+               sum(v.total) as total, sum(v.exempt) as exempt, sum(v.base) as base, sum(v.vat) as vat,
+               sum(v.refunds) as refunds
+        from private.vat_events(v_me.store_id, v_start, v_end) v
         group by 1
       ) d
     ), '[]'::jsonb),
     'totals', (
       select jsonb_build_object(
-        'bills', count(*), 'total', coalesce(sum(s.total_amount), 0), 'exempt', coalesce(sum(s.exempt_amount), 0),
-        'base', coalesce(sum(s.vat_base), 0), 'vat', coalesce(sum(s.vat_amount), 0)
+        'bills', coalesce(sum(v.bills), 0), 'total', coalesce(sum(v.total), 0), 'exempt', coalesce(sum(v.exempt), 0),
+        'base', coalesce(sum(v.base), 0), 'vat', coalesce(sum(v.vat), 0), 'refunds', coalesce(sum(v.refunds), 0)
       )
-      from sales s
-      where s.store_id = v_me.store_id and s.status = 'completed' and s.vat_rate is not null
-        and s.sale_date >= v_start and s.sale_date < v_end
+      from private.vat_events(v_me.store_id, v_start, v_end) v
     ),
     -- bills sold while VAT was off (not in the totals above)
     'no_vat_bills', (
@@ -1788,40 +2139,59 @@ end $$;
 -- Reports
 -- =====================================================================
 
--- income_summary: totals per Thai day or per month, completed sales only.
--- p_group: 'day' or 'month'. p_from / p_to are inclusive dates.
+-- income_summary: totals per Thai hour, day or month, completed sales only.
+-- p_group: 'hour', 'day' or 'month'. p_from / p_to are inclusive dates.
+-- bills/gross/discounts count on the day of the sale; refunds (v9) on the
+-- day of the refund. revenue = gross - discounts - refunds; cash and
+-- transfer are what stayed in the shop after refunds.
 drop function if exists income_summary(date, date, text);
 create function income_summary(p_from date, p_to date, p_group text default 'day')
 returns table (
-  period   date,
-  bills    integer,
-  revenue  numeric,
-  cost     numeric,
-  profit   numeric,
-  cash     numeric,
-  transfer numeric
+  period    date,
+  bills     integer,
+  revenue   numeric,
+  cost      numeric,
+  profit    numeric,
+  cash      numeric,
+  transfer  numeric,
+  gross     numeric,
+  discounts numeric,
+  refunds   numeric,
+  hour      integer
 )
 language plpgsql stable security definer set search_path = public as $$
 declare
-  v_me staff := private.need('reports');
+  v_me   staff := private.need('reports');
+  v_unit text := case when p_group in ('hour', 'month') then p_group else 'day' end;
+  v_t0   timestamptz := p_from::timestamp at time zone 'Asia/Bangkok';
+  v_t1   timestamptz := (p_to + 1)::timestamp at time zone 'Asia/Bangkok';
 begin
   return query
+  with ev as (
+    select s.sale_date as at, 1 as bills, s.subtotal as gross, s.discount_amount as discounts, 0::numeric as refunds,
+           s.total_amount as revenue, s.cost_amount as cost, s.cash_amount as cash, s.transfer_amount as transfer
+    from sales s
+    where s.store_id = v_me.store_id and s.status = 'completed' and s.sale_date >= v_t0 and s.sale_date < v_t1
+    union all
+    select r.refunded_at, 0, 0, 0, r.amount, -r.amount, -r.cost_amount, -r.cash_amount, -r.transfer_amount
+    from refunds r join sales s on s.sale_id = r.sale_id
+    where r.store_id = v_me.store_id and s.status = 'completed' and r.refunded_at >= v_t0 and r.refunded_at < v_t1
+  )
   select
-    date_trunc(case when p_group = 'month' then 'month' else 'day' end,
-               s.sale_date at time zone 'Asia/Bangkok')::date,
-    count(*)::integer,
-    sum(s.total_amount),
-    sum(s.cost_amount),
-    sum(s.total_amount - s.cost_amount),
-    coalesce(sum(s.cash_amount), 0),
-    coalesce(sum(s.transfer_amount), 0)
-  from sales s
-  where s.store_id = v_me.store_id
-    and s.status = 'completed'
-    and s.sale_date >= (p_from::timestamp at time zone 'Asia/Bangkok')
-    and s.sale_date <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
-  group by 1
-  order by 1;
+    date_trunc(v_unit, ev.at at time zone 'Asia/Bangkok')::date,
+    sum(ev.bills)::integer,
+    sum(ev.revenue),
+    sum(ev.cost),
+    sum(ev.revenue - ev.cost),
+    coalesce(sum(ev.cash), 0),
+    coalesce(sum(ev.transfer), 0),
+    sum(ev.gross),
+    sum(ev.discounts),
+    sum(ev.refunds),
+    case when v_unit = 'hour' then extract(hour from ev.at at time zone 'Asia/Bangkok')::integer end
+  from ev
+  group by 1, 11
+  order by 1, 11;
 end $$;
 
 -- stock_report: per product, what came in and went out between two Thai
@@ -1864,7 +2234,7 @@ begin
       coalesce(sum(sm.change * coalesce(sm.unit_cost, 0)) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
                                         and sm.reason in ('receive', 'create')), 0) as received_value,
       coalesce(-sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
-                                         and sm.reason in ('sale', 'void')), 0) as sold,
+                                         and sm.reason in ('sale', 'void', 'refund')), 0) as sold,
       coalesce(-sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
                                          and sm.reason in ('waste', 'use', 'lost', 'return')), 0) as removed,
       coalesce(-sum(sm.change * coalesce(sm.unit_cost, 0)) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
@@ -1919,6 +2289,18 @@ begin
       and s.status = 'completed'
       and s.sale_date >= (p_from::timestamp at time zone 'Asia/Bangkok')
       and s.sale_date <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
+    union all
+    -- refunds, on the day of the refund (sale_id null: not a bill sold)
+    select ri.product_id, si.product_name, si.unit, -ri.quantity, null,
+           -ri.amount, -ri.unit_cost * ri.quantity
+    from refund_items ri
+    join refunds r on r.refund_id = ri.refund_id
+    join sale_items si on si.sale_item_id = ri.sale_item_id
+    join sales s on s.sale_id = r.sale_id
+    where r.store_id = v_me.store_id
+      and s.status = 'completed'
+      and r.refunded_at >= (p_from::timestamp at time zone 'Asia/Bangkok')
+      and r.refunded_at <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
   )
   select l.product_id,
          coalesce(max(p.name), max(l.product_name)),
@@ -1991,7 +2373,8 @@ begin
                         'register_device', 'device_list', 'save_device', 'issue_tax_invoice',
                         'cancel_tax_invoice', 'vat_report',
                         'shift_open', 'shift_cash', 'shift_close', 'shifts_of_day',
-                        'sales_of_day', 'income_summary', 'stock_report', 'product_sales')
+                        'sales_of_day', 'income_summary', 'stock_report', 'product_sales',
+                        'refund_sale')
   loop
     execute format('revoke execute on function %s from public', f);
     if exists (select 1 from pg_roles where rolname = 'anon') then
@@ -2029,7 +2412,7 @@ begin
     grant execute on function staff_list() to authenticated;
     grant execute on function staff_update(uuid, text, jsonb, boolean) to authenticated;
     grant execute on function list_products(boolean) to authenticated;
-    grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean) to authenticated;
+    grant execute on function save_product(bigint, text, text, text, numeric, numeric, numeric, text, numeric, boolean, jsonb) to authenticated;
     grant execute on function archive_product(bigint) to authenticated;
     grant execute on function restore_product(bigint) to authenticated;
     grant execute on function rename_category(text, text) to authenticated;
@@ -2055,6 +2438,7 @@ begin
     grant execute on function shift_close(jsonb) to authenticated;
     grant execute on function shifts_of_day(date) to authenticated;
     grant execute on function void_sale(bigint) to authenticated;
+    grant execute on function refund_sale(jsonb) to authenticated;
     grant execute on function sales_of_day(date) to authenticated;
     grant execute on function income_summary(date, date, text) to authenticated;
     grant execute on function stock_report(date, date) to authenticated;
