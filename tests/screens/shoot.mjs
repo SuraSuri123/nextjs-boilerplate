@@ -179,6 +179,17 @@ if (APP) {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `${out}/app-${size.name}-6-receipts.png` });
 
+    // A handheld barcode scanner types the code and presses Enter: the
+    // product goes into the bill (v11). Water's barcode is set in demo.sql.
+    await page.getByRole('button', { name: 'กลับ' }).click();
+    await page.waitForTimeout(800);
+    const box = page.getByRole('textbox').first();
+    await box.click();
+    await page.keyboard.type('8851952350017');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(1000);
+    await page.screenshot({ path: `${out}/app-${size.name}-6b-barcode-typed.png` });
+
     // No internet: every call to the database fails. One bill was sold on
     // this phone meanwhile and waits to be sent. The app opens from what it
     // kept, shows the bill as not synced, and sends it once the internet is back.

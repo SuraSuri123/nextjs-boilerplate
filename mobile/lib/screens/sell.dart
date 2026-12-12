@@ -13,6 +13,7 @@ import '../outbox.dart';
 import '../shift.dart';
 import '../ui.dart';
 import 'receipt.dart';
+import 'scan.dart';
 import 'shift_sheet.dart';
 
 const _cartKey = 'stock_cart_v1';
@@ -36,6 +37,7 @@ class SellScreen extends StatefulWidget {
 
 class _SellScreenState extends State<SellScreen> {
   final search = TextEditingController();
+  final searchFocus = FocusNode();
   String category = _all;
 
   /// product_id -> quantity, in the order they were added
@@ -73,6 +75,7 @@ class _SellScreenState extends State<SellScreen> {
     Outbox.instance.removeListener(_changed);
     ShiftStore.instance.removeListener(_changed);
     search.dispose();
+    searchFocus.dispose();
     saving.dispose();
     super.dispose();
   }
@@ -159,6 +162,49 @@ class _SellScreenState extends State<SellScreen> {
     });
     _saveCart();
     if (p.trackStock && v > p.stock) toast(context, '${p.name} เหลือ ${qty(p.stock)} ${p.unitText}', error: true);
+  }
+
+  /// Enter in the search box: a handheld barcode scanner types the code and
+  /// presses Enter. A code that is a product's barcode (or SKU) goes into the
+  /// bill and the box is emptied for the next one.
+  void _codeTyped(String text) {
+    final p = store.byCode(text);
+    if (p == null) return;
+    setState(search.clear);
+    tapProduct(p);
+    searchFocus.requestFocus();
+  }
+
+  /// Camera scanning: each code read adds one to the bill; the camera stays
+  /// open until "เสร็จ". Products sold by weight ask for the weight afterwards.
+  Future<void> _scan() async {
+    final byWeight = <Product>[];
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ScanScreen(
+          title: 'สแกนขาย',
+          onCode: (code) {
+            final p = store.byCode(code);
+            if (p == null) return (text: 'ไม่พบสินค้า บาร์โค้ด $code', ok: false);
+            if (saving.value) return (text: 'กำลังบันทึกบิล รอสักครู่', ok: false);
+            if (p.isOut && Outbox.instance.online) return (text: '${p.name} หมดแล้ว', ok: false);
+            if (p.isKg) {
+              if (!byWeight.contains(p)) byWeight.add(p);
+              return (text: '${p.name} ขายเป็นน้ำหนัก ใส่น้ำหนักหลังกดเสร็จ', ok: true);
+            }
+            final before = cart[p.id] ?? 0;
+            setQty(p, before + 1);
+            final now = cart[p.id] ?? 0;
+            if (now <= before) return (text: '${p.name} เหลือแค่ ${qty(p.stock)} ${p.unitText} อยู่ในบิลครบแล้ว', ok: false);
+            return (text: '${p.name} · ในบิล ${qty(now)} ${p.unitText}', ok: true);
+          },
+        ),
+      ),
+    );
+    for (final p in byWeight) {
+      if (!mounted) return;
+      await _amount(p);
+    }
   }
 
   void tapProduct(Product p) {
@@ -311,7 +357,10 @@ class _SellScreenState extends State<SellScreen> {
         .where(
           (p) =>
               (q.isNotEmpty || category == _all || p.category == category) &&
-              (q.isEmpty || p.name.toLowerCase().contains(q) || (p.sku ?? '').toLowerCase() == q),
+              (q.isEmpty ||
+                  p.name.toLowerCase().contains(q) ||
+                  (p.sku ?? '').toLowerCase() == q ||
+                  (p.barcode ?? '').toLowerCase() == q),
         )
         .toList();
     // Sold-out products go to the end of the grid.
@@ -376,11 +425,16 @@ class _SellScreenState extends State<SellScreen> {
                     padding: EdgeInsets.symmetric(horizontal: 16),
                     child: TextField(
                       controller: search,
+                      focusNode: searchFocus,
                       onChanged: (_) => setState(() {}),
+                      onSubmitted: _codeTyped,
                       decoration: InputDecoration(
-                        hintText: 'ค้นหาสินค้า / รหัส',
+                        hintText: 'ค้นหาสินค้า / รหัส / บาร์โค้ด',
                         suffixIcon: search.text.isEmpty
-                            ? null
+                            ? TextButton(
+                                onPressed: saving.value ? null : _scan,
+                                child: Text('สแกน', style: TextStyle(color: brand, fontWeight: FontWeight.w600)),
+                              )
                             : TextButton(
                                 onPressed: () => setState(search.clear),
                                 child: Text('ล้าง', style: TextStyle(color: muted)),

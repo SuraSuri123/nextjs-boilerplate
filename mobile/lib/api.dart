@@ -164,6 +164,19 @@ class ProductStore extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// The product with this barcode (or, failing that, this SKU), if any.
+  Product? byCode(String code) {
+    final c = code.trim().toLowerCase();
+    if (c.isEmpty) return null;
+    for (final p in products) {
+      if ((p.barcode ?? '').toLowerCase() == c) return p;
+    }
+    for (final p in products) {
+      if ((p.sku ?? '').toLowerCase() == c) return p;
+    }
+    return null;
+  }
+
   List<String> get categories {
     final s = products.map((p) => p.category).toSet().toList()..sort();
     return s;

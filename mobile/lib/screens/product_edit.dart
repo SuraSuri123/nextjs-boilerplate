@@ -10,6 +10,7 @@ import '../format.dart';
 import '../models.dart';
 import '../ui.dart';
 import 'image_pick.dart';
+import 'scan.dart';
 
 /// Opens the page. Returns a message for the list ("บันทึกแล้ว") or null.
 Future<String?> openProductEdit(
@@ -17,9 +18,15 @@ Future<String?> openProductEdit(
   Product? product,
   required List<String> categories,
   String defaultCategory = '',
+  String? barcode,
 }) => Navigator.of(context).push(
   MaterialPageRoute<String>(
-    builder: (_) => ProductEditScreen(product: product, categories: categories, defaultCategory: defaultCategory),
+    builder: (_) => ProductEditScreen(
+      product: product,
+      categories: categories,
+      defaultCategory: defaultCategory,
+      initialBarcode: barcode,
+    ),
   ),
 );
 
@@ -27,7 +34,16 @@ class ProductEditScreen extends StatefulWidget {
   final Product? product;
   final List<String> categories;
   final String defaultCategory;
-  const ProductEditScreen({super.key, this.product, required this.categories, this.defaultCategory = ''});
+
+  /// A new product's barcode, when it was just scanned.
+  final String? initialBarcode;
+  const ProductEditScreen({
+    super.key,
+    this.product,
+    required this.categories,
+    this.defaultCategory = '',
+    this.initialBarcode,
+  });
   @override
   State<ProductEditScreen> createState() => _ProductEditScreenState();
 }
@@ -44,7 +60,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   late final price = TextEditingController(text: p == null ? '' : num(p!.price));
   late final cost = TextEditingController(text: p == null ? '' : num(p!.costPrice));
   late final sku = TextEditingController(text: p?.sku ?? '');
-  late final barcode = TextEditingController(text: p?.barcode ?? '');
+  late final barcode = TextEditingController(text: p?.barcode ?? widget.initialBarcode ?? '');
   late bool vatExempt = p?.vatExempt ?? false;
   late bool track = p?.trackStock ?? true;
   late final stock = TextEditingController(text: p == null ? '' : num(p!.stock));
@@ -209,21 +225,29 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
           ),
         ],
         gap,
-        two(
-          Labeled(
-            'รหัสสินค้า (SKU)',
-            TextField(
-              controller: sku,
-              decoration: const InputDecoration(hintText: 'ไม่บังคับ'),
+        Labeled(
+          'บาร์โค้ด',
+          TextField(
+            controller: barcode,
+            keyboardType: TextInputType.visiblePassword,
+            decoration: InputDecoration(
+              hintText: 'ไม่บังคับ',
+              suffixIcon: TextButton(
+                onPressed: () async {
+                  final code = await scanOne(context);
+                  if (code != null && mounted) setState(() => barcode.text = code);
+                },
+                child: Text('สแกน', style: TextStyle(color: brand, fontWeight: FontWeight.w600)),
+              ),
             ),
           ),
-          Labeled(
-            'บาร์โค้ด',
-            TextField(
-              controller: barcode,
-              keyboardType: TextInputType.visiblePassword,
-              decoration: const InputDecoration(hintText: 'ไม่บังคับ'),
-            ),
+        ),
+        gap,
+        Labeled(
+          'รหัสสินค้า (SKU)',
+          TextField(
+            controller: sku,
+            decoration: const InputDecoration(hintText: 'ไม่บังคับ'),
           ),
         ),
         if (me?.receipt.vatRegistered == true) ...[
