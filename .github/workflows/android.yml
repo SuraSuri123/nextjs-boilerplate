@@ -3,9 +3,11 @@
 # Download (works on any phone or tablet, no GitHub sign-in needed):
 #   Newest build: https://github.com/SuraSuri123/nextjs-boilerplate/releases/latest/download/stock-app.apk
 #   All builds:   https://github.com/SuraSuri123/nextjs-boilerplate/releases
-# Every release-signed build of main (or a manual run) is published as a
-# GitHub Release tagged apk-<run number>. Pull request builds are not published;
-# their APK is only in the run's "Artifacts" section (needs sign-in).
+# Every release-signed build of main is published as a GitHub Release tagged
+# apk-<run number> and becomes the "latest" link. A manual run on another
+# branch is published as a pre-release that never becomes "latest".
+# Pull request builds are not published; their APK is only in the run's
+# "Artifacts" section (needs sign-in).
 #
 # Signing: add these repository secrets so every build is signed with the
 # same key and phones can update over the old version without uninstalling:
@@ -27,7 +29,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # publish the APK as a GitHub Release
+  contents: read # only the publish job below can write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -37,11 +39,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
     defaults:
       run:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -69,12 +75,14 @@ jobs:
           fi
 
       - name: Release key
+        id: key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: this APK is signed with a debug key."
           fi
@@ -102,22 +110,45 @@ jobs:
           path: mobile/stock-app-*.apk
           retention-days: 90
 
-      - name: Publish release
-        # Only release-signed builds of main or manual runs, never pull requests:
-        # a debug-signed APK could not update the app already on customers' phones.
-        if: github.event_name != 'pull_request' && env.ANDROID_KEYSTORE_PATH != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          N: ${{ github.run_number }}
-        run: |
-          cp "stock-app-$N.apk" stock-app.apk
-          gh release create "apk-$N" "stock-app-$N.apk" stock-app.apk \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "แอปร้าน รุ่น $N" \
-            --notes "ดาวน์โหลดไฟล์ stock-app.apk แล้วกดติดตั้ง (build $N, commit ${GITHUB_SHA::7})"
-
       - uses: actions/upload-artifact@v4
         with:
           name: stock-app-symbols
           path: mobile/build/symbols
           retention-days: 90
+
+  publish:
+    # Only release-signed builds, never pull requests: a debug-signed APK could
+    # not update the app already on customers' phones.
+    needs: build
+    if: github.event_name != 'pull_request' && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stock-app-apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          N: ${{ github.run_number }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          cp "stock-app-$N.apk" stock-app.apk
+          if gh release view "apk-$N" >/dev/null 2>&1; then
+            # Re-run of the same run: replace the files, keep the release.
+            gh release upload "apk-$N" "stock-app-$N.apk" stock-app.apk --clobber
+            exit 0
+          fi
+          if [ "$ON_MAIN" = true ]; then
+            flags="--latest"
+          else
+            flags="--prerelease --latest=false"
+          fi
+          gh release create "apk-$N" "stock-app-$N.apk" stock-app.apk \
+            --target "$GITHUB_SHA" $flags \
+            --title "แอปร้าน รุ่น $N" \
+            --notes "ดาวน์โหลดไฟล์ stock-app.apk แล้วกดติดตั้ง (build $N, ${GITHUB_REF_NAME}, commit ${GITHUB_SHA::7})"
