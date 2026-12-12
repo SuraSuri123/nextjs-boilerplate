@@ -7,45 +7,126 @@ import 'package:material_ui/material_ui.dart';
 import 'format.dart';
 import 'models.dart';
 
-const ink = Color(0xFF17191C);
-const line = Color(0xFFE3E3DF);
-const brand = Color(0xFF1F6B40);
-const brandSoft = Color(0xFFEEF4EF);
-const muted = Color(0xFF64748B);
-const faint = Color(0xFF94A3B8);
-const danger = Color(0xFFDC2626);
-const warn = Color(0xFFD97706);
+/// The colours of one look: light (white paper) or dark (for dim shops and
+/// night shifts). Screens read the colours below, which follow the chosen look.
+class Palette {
+  final Brightness brightness;
+  final Color paper, panel, ink, inkSoft, line, brand, brandSoft, muted, faint, danger, warn, warnSoft, warnInk;
 
-const tabular = [FontFeature.tabularFigures()];
-const square = RoundedRectangleBorder(borderRadius: BorderRadius.zero);
+  /// Behind white writing (buttons, badges): darker than [brand]/[danger] in the dark look.
+  final Color brandFill, dangerFill;
+  const Palette({
+    required this.brightness,
+    required this.paper,
+    required this.panel,
+    required this.ink,
+    required this.inkSoft,
+    required this.line,
+    required this.brand,
+    required this.brandSoft,
+    required this.muted,
+    required this.faint,
+    required this.danger,
+    required this.warn,
+    required this.warnSoft,
+    required this.warnInk,
+    required this.brandFill,
+    required this.dangerFill,
+  });
+
+  static const light = Palette(
+    brightness: Brightness.light,
+    paper: Color(0xFFFFFFFF),
+    panel: Color(0xFFF6F6F3),
+    ink: Color(0xFF17191C),
+    inkSoft: Color(0xFF3B4552),
+    line: Color(0xFFE3E3DF),
+    brand: Color(0xFF1F6B40),
+    brandSoft: Color(0xFFEEF4EF),
+    muted: Color(0xFF5F6B7A),
+    faint: Color(0xFF94A3B8),
+    danger: Color(0xFFD12C2C),
+    warn: Color(0xFFC26A00),
+    warnSoft: Color(0xFFFFF7E6),
+    warnInk: Color(0xFF92400E),
+    brandFill: Color(0xFF1F6B40),
+    dangerFill: Color(0xFFD12C2C),
+  );
+
+  static const dark = Palette(
+    brightness: Brightness.dark,
+    paper: Color(0xFF131517),
+    panel: Color(0xFF1C1F23),
+    ink: Color(0xFFECEEF1),
+    inkSoft: Color(0xFFC9CED6),
+    line: Color(0xFF30353B),
+    brand: Color(0xFF3E9E66),
+    brandSoft: Color(0xFF1B3325),
+    muted: Color(0xFF9DA6B2),
+    faint: Color(0xFF6C7682),
+    danger: Color(0xFFF06A6A),
+    warn: Color(0xFFF0A440),
+    warnSoft: Color(0xFF392C14),
+    warnInk: Color(0xFFF6C870),
+    brandFill: Color(0xFF2B7A4E),
+    dangerFill: Color(0xFFB93636),
+  );
+}
+
+/// The look in use. Set by [Looks] before the app is drawn.
+Palette pal = Palette.light;
+
+bool get isDark => pal.brightness == Brightness.dark;
+Color get paper => pal.paper;
+Color get panel => pal.panel;
+Color get ink => pal.ink;
+Color get inkSoft => pal.inkSoft;
+Color get line => pal.line;
+Color get brand => pal.brand;
+Color get brandSoft => pal.brandSoft;
+Color get muted => pal.muted;
+Color get faint => pal.faint;
+Color get danger => pal.danger;
+Color get warn => pal.warn;
+Color get warnSoft => pal.warnSoft;
+Color get warnInk => pal.warnInk;
+Color get brandFill => pal.brandFill;
+Color get dangerFill => pal.dangerFill;
+
+final tabular = [FontFeature.tabularFigures()];
+final square = RoundedRectangleBorder(borderRadius: BorderRadius.zero);
 
 ThemeData buildTheme() {
-  const border = OutlineInputBorder(
+  final border = OutlineInputBorder(
     borderRadius: BorderRadius.zero,
     borderSide: BorderSide(color: line),
   );
   final base = ThemeData(
     useMaterial3: true,
-    colorScheme: const ColorScheme.light(
-      primary: brand,
+    brightness: pal.brightness,
+    colorScheme: ColorScheme(
+      brightness: pal.brightness,
+      primary: brandFill,
       onPrimary: Colors.white,
       secondary: ink,
-      surface: Colors.white,
+      onSecondary: paper,
+      surface: paper,
       onSurface: ink,
       error: danger,
+      onError: Colors.white,
       outline: line,
       outlineVariant: line,
       surfaceTint: Colors.transparent,
     ),
-    scaffoldBackgroundColor: Colors.white,
+    scaffoldBackgroundColor: paper,
     splashFactory: NoSplash.splashFactory,
     highlightColor: brandSoft,
     hoverColor: Colors.transparent,
   );
   return base.copyWith(
     textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
-    dividerTheme: const DividerThemeData(color: line, thickness: 1, space: 1),
-    inputDecorationTheme: const InputDecorationTheme(
+    dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
+    inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       border: border,
@@ -59,22 +140,22 @@ ThemeData buildTheme() {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: brand,
+        backgroundColor: brandFill,
         foregroundColor: Colors.white,
-        disabledBackgroundColor: brand.withValues(alpha: 0.35),
+        disabledBackgroundColor: brandFill.withValues(alpha: 0.35),
         disabledForegroundColor: Colors.white,
         shape: square,
-        minimumSize: const Size(0, 50),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        minimumSize: Size(0, 50),
+        textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: ink,
-        side: const BorderSide(color: ink),
+        side: BorderSide(color: ink),
         shape: square,
-        minimumSize: const Size(0, 50),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        minimumSize: Size(0, 50),
+        textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
@@ -83,23 +164,23 @@ ThemeData buildTheme() {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(shape: square, foregroundColor: ink),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Colors.white,
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: paper,
       surfaceTintColor: Colors.transparent,
       shape: square,
       showDragHandle: false,
     ),
-    dialogTheme: const DialogThemeData(
-      backgroundColor: Colors.white,
+    dialogTheme: DialogThemeData(
+      backgroundColor: paper,
       surfaceTintColor: Colors.transparent,
       shape: square,
     ),
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: square, backgroundColor: ink),
+    snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: square, backgroundColor: ink),
     checkboxTheme: CheckboxThemeData(
       shape: square,
       fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? brand : null),
     ),
-    popupMenuTheme: const PopupMenuThemeData(color: Colors.white, surfaceTintColor: Colors.transparent, shape: square),
+    popupMenuTheme: PopupMenuThemeData(color: paper, surfaceTintColor: Colors.transparent, shape: square),
   );
 }
 
@@ -120,11 +201,11 @@ Future<bool> confirm(BuildContext context, String text, {String ok = 'ตกล�
   final r = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
-      content: Text(text, style: const TextStyle(fontSize: 16)),
+      content: Text(text, style: TextStyle(fontSize: 16)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(c, false),
-          child: const Text('ไม่ใช่', style: TextStyle(color: muted)),
+          child: Text('ไม่ใช่', style: TextStyle(color: muted)),
         ),
         TextButton(
           onPressed: () => Navigator.pop(c, true),
@@ -174,13 +255,13 @@ class SheetFrame extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(
                 top: BorderSide(color: ink, width: 2),
                 bottom: BorderSide(color: line),
               ),
             ),
-            padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+            padding: EdgeInsets.fromLTRB(16, 4, 4, 4),
             child: Row(
               children: [
                 Expanded(
@@ -188,7 +269,7 @@ class SheetFrame extends StatelessWidget {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
                 ?action,
@@ -196,23 +277,23 @@ class SheetFrame extends StatelessWidget {
                   TextButton(
                     // Respects a sheet that may not close right now (saving).
                     onPressed: () => Navigator.maybePop(context),
-                    child: const Text('ปิด', style: TextStyle(color: muted)),
+                    child: Text('ปิด', style: TextStyle(color: muted)),
                   )
                 else if (action == null)
-                  const SizedBox(height: 48),
+                  SizedBox(height: 48),
               ],
             ),
           ),
           Flexible(
             fit: panel ? FlexFit.tight : FlexFit.loose,
-            child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 16), child: body),
+            child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(16, 12, 16, 16), child: body),
           ),
           if (footer != null)
             Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: line)),
               ),
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: footer,
             ),
         ],
@@ -267,10 +348,10 @@ class TextTabs<T> extends StatelessWidget {
       alignment: Alignment.centerLeft,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            for (var k = 0; k < tabs.length; k++) ...[if (k > 0) const SizedBox(width: 16), tabs[k]],
+            for (var k = 0; k < tabs.length; k++) ...[if (k > 0) SizedBox(width: 16), tabs[k]],
           ],
         ),
       ),
@@ -289,12 +370,12 @@ class PeriodStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        IconButton(onPressed: onPrev, icon: const Glyph('‹', size: 30), tooltip: 'ก่อนหน้า'),
+        IconButton(onPressed: onPrev, icon: Glyph('‹', size: 30), tooltip: 'ก่อนหน้า'),
         Expanded(
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
           ),
         ),
         IconButton(
@@ -315,7 +396,7 @@ class ProductThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final empty = Container(width: size, height: size, color: const Color(0xFFF4F4F1));
+    final empty = Container(width: size, height: size, color: panel);
     if (url == null) return empty;
     final px = (size * MediaQuery.of(context).devicePixelRatio).round();
     return Image.network(
@@ -336,10 +417,10 @@ class GroupLabel extends StatelessWidget {
   const GroupLabel(this.text, {super.key});
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+    padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
     child: Text(
       text,
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: muted, letterSpacing: 0.4),
+      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: muted, letterSpacing: 0.4),
     ),
   );
 }
@@ -349,12 +430,12 @@ class ErrorLine extends StatelessWidget {
   const ErrorLine(this.text, {super.key});
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-    padding: const EdgeInsets.only(left: 10),
-    decoration: const BoxDecoration(
+    margin: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    padding: EdgeInsets.only(left: 10),
+    decoration: BoxDecoration(
       border: Border(left: BorderSide(color: danger, width: 2)),
     ),
-    child: Text(text, style: const TextStyle(color: danger, fontSize: 14)),
+    child: Text(text, style: TextStyle(color: danger, fontSize: 14)),
   );
 }
 
@@ -363,11 +444,11 @@ class EmptyText extends StatelessWidget {
   const EmptyText(this.text, {super.key});
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
+    padding: EdgeInsets.symmetric(vertical: 48, horizontal: 16),
     child: Text(
       text,
       textAlign: TextAlign.center,
-      style: const TextStyle(color: muted),
+      style: TextStyle(color: muted),
     ),
   );
 }
@@ -383,8 +464,8 @@ class LoadingRows extends StatelessWidget {
       for (var k = 0; k < count; k++)
         Container(
           height: height,
-          decoration: const BoxDecoration(
-            color: Color(0xFFF8F8F6),
+          decoration: BoxDecoration(
+            color: panel,
             border: Border(bottom: BorderSide(color: line)),
           ),
         ),
@@ -401,8 +482,8 @@ class Labeled extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(label, style: const TextStyle(fontSize: 13, color: muted)),
-      const SizedBox(height: 4),
+      Text(label, style: TextStyle(fontSize: 13, color: muted)),
+      SizedBox(height: 4),
       child,
     ],
   );
@@ -433,7 +514,7 @@ class NumField extends StatelessWidget {
     autofocus: autofocus,
     enabled: enabled,
     textAlign: align,
-    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    keyboardType: TextInputType.numberWithOptions(decimal: true),
     style: TextStyle(fontSize: fontSize, fontFeatures: tabular),
     decoration: InputDecoration(hintText: hint),
     onChanged: onChanged,
@@ -445,16 +526,18 @@ class ChoiceGrid<T> extends StatelessWidget {
   final List<(T, String)> items;
   final T selected;
   final ValueChanged<T> onTap;
-  final Color color;
+  final Color? _color;
   final int columns;
+  Color get color => _color ?? ink;
   const ChoiceGrid({
     super.key,
     required this.items,
     required this.selected,
     required this.onTap,
-    this.color = ink,
+    Color? color,
     this.columns = 2,
-  });
+    // ignore: prefer_initializing_formals
+  }) : _color = color;
   @override
   Widget build(BuildContext context) {
     final rows = <Widget>[];
@@ -526,12 +609,12 @@ class MoveTile extends StatelessWidget {
                     children: [
                       TextSpan(
                         text: moveLabels[m.reason] ?? m.reason,
-                        style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                        style: TextStyle(fontWeight: FontWeight.w600, color: inkSoft),
                       ),
                       if (detail.isNotEmpty)
                         TextSpan(
                           text: ' · ${detail.join(' · ')}',
-                          style: const TextStyle(color: muted),
+                          style: TextStyle(color: muted),
                         ),
                     ],
                   ),
@@ -539,7 +622,7 @@ class MoveTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 14),
                 ),
-                Text(dateTimeLabel(m.createdAt), style: const TextStyle(fontSize: 12, color: faint)),
+                Text(dateTimeLabel(m.createdAt), style: TextStyle(fontSize: 12, color: faint)),
               ],
             ),
           ),
@@ -557,7 +640,7 @@ class MoveTile extends StatelessWidget {
               if (m.balance != null)
                 Text(
                   'เหลือ ${qty(m.balance!)} $unit',
-                  style: const TextStyle(fontSize: 12, color: muted, fontFeatures: tabular),
+                  style: TextStyle(fontSize: 12, color: muted, fontFeatures: tabular),
                 ),
             ],
           ),
@@ -668,7 +751,7 @@ class TileFace extends StatelessWidget {
       builder: (_, c) => ClipPath(
         clipper: TileClipper(shape),
         child: Container(
-          color: fill ?? const Color(0xFFF4F4F1),
+          color: fill ?? panel,
           alignment: Alignment.center,
           padding: EdgeInsets.all(c.maxWidth * inset),
           child: Text(

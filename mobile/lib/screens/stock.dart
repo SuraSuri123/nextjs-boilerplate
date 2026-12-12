@@ -49,7 +49,7 @@ class _StockSectionState extends State<StockSection> {
     return Column(
       children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
           child: TextTabs<int>(
@@ -64,9 +64,9 @@ class _StockSectionState extends State<StockSection> {
         Expanded(
           child: switch (sub) {
             0 => ProductsTab(store: widget.store),
-            1 => const MovesTab(),
+            1 => MovesTab(),
             2 => BuyTab(store: widget.store),
-            _ => const ReportTab(),
+            _ => ReportTab(),
           },
         ),
       ],
@@ -78,7 +78,7 @@ enum _Filter { all, low, out, hidden }
 
 enum _Sort { name, least, value }
 
-const _sortLabels = {_Sort.name: 'เรียงตามหมวด', _Sort.least: 'เหลือน้อยก่อน', _Sort.value: 'มูลค่าสูงก่อน'};
+final _sortLabels = {_Sort.name: 'เรียงตามหมวด', _Sort.least: 'เหลือน้อยก่อน', _Sort.value: 'มูลค่าสูงก่อน'};
 
 class ProductsTab extends StatefulWidget {
   final ProductStore store;
@@ -131,7 +131,7 @@ class _ProductsTabState extends State<ProductsTab> {
     final value = products.fold(0.0, (s, p) => s + (p.stock > 0 ? p.stock : 0) * p.costPrice);
 
     final q = search.text.trim().toLowerCase();
-    final base = filter == _Filter.hidden ? (hidden ?? const <Product>[]) : products;
+    final base = filter == _Filter.hidden ? (hidden ?? <Product>[]) : products;
     double val(Product p) => (p.stock > 0 ? p.stock : 0) * p.costPrice;
     final shown =
         base
@@ -160,21 +160,21 @@ class _ProductsTabState extends State<ProductsTab> {
     return Column(
       children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
-          padding: const EdgeInsets.only(top: 10),
+          padding: EdgeInsets.only(top: 10),
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
                     Expanded(
                       child: TextField(
                         controller: search,
                         onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(hintText: 'ค้นหาชื่อ / รหัส'),
+                        decoration: InputDecoration(hintText: 'ค้นหาชื่อ / รหัส'),
                       ),
                     ),
                     if (me!.canReceive)
@@ -183,7 +183,7 @@ class _ProductsTabState extends State<ProductsTab> {
                           context,
                           (_) => BatchReceiveSheet(products: products, onDone: _done, onError: _error),
                         ),
-                        child: const Text(
+                        child: Text(
                           'รับเข้า',
                           style: TextStyle(color: brand, fontWeight: FontWeight.w600),
                         ),
@@ -191,14 +191,14 @@ class _ProductsTabState extends State<ProductsTab> {
                     if (me!.canEditProducts)
                       FilledButton(
                         style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 46),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          minimumSize: Size(0, 46),
+                          padding: EdgeInsets.symmetric(horizontal: 12),
                         ),
                         onPressed: () async {
                           final m = await openProductEdit(context, categories: cats, defaultCategory: category ?? '');
                           if (m != null) _done(m);
                         },
-                        child: const Text('เพิ่ม'),
+                        child: Text('เพิ่ม'),
                       ),
                   ],
                 ),
@@ -236,28 +236,28 @@ class _ProductsTabState extends State<ProductsTab> {
             child: ListView(
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(left: 16, right: 4),
+                  padding: EdgeInsets.only(left: 16, right: 4),
                   child: Row(
                     children: [
                       Expanded(
                         child: !me!.canSeeCost
-                            ? const SizedBox()
+                            ? SizedBox()
                             : Text.rich(
                                 TextSpan(
                                   text: 'มูลค่าสต็อก (ทุน) ',
                                   children: [
                                     TextSpan(
                                       text: baht(value),
-                                      style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
+                                      style: TextStyle(color: ink, fontWeight: FontWeight.w700),
                                     ),
                                   ],
                                 ),
-                                style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
+                                style: TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
                               ),
                       ),
                       if (category != null && me!.canEditProducts)
                         TextButton(
-                          child: const Text('แก้ชื่อ', style: TextStyle(color: muted, fontSize: 14)),
+                          child: Text('แก้ชื่อ', style: TextStyle(color: muted, fontSize: 14)),
                           onPressed: () async {
                             final newName = await openSheet<String>(context, (_) => _RenameCategory(name: category!));
                             if (newName != null) {
@@ -275,14 +275,14 @@ class _ProductsTabState extends State<ProductsTab> {
                               PopupMenuItem(value: e.key, child: Text(e.value)),
                         ],
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
                           child: Row(
                             children: [
                               Text(
                                 _sortLabels[sort]!,
-                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                               ),
-                              const Glyph(' ▾', size: 14, color: muted),
+                              Glyph(' ▾', size: 14, color: muted),
                             ],
                           ),
                         ),
@@ -290,9 +290,9 @@ class _ProductsTabState extends State<ProductsTab> {
                     ],
                   ),
                 ),
-                const Divider(),
+                Divider(),
                 if (store.loading || (filter == _Filter.hidden && hidden == null))
-                  const LoadingRows()
+                  LoadingRows()
                 else if (shown.isEmpty)
                   EmptyText(
                     filter == _Filter.hidden
@@ -306,7 +306,7 @@ class _ProductsTabState extends State<ProductsTab> {
                     if (grouped && (k == 0 || shown[k - 1].category != shown[k].category))
                       GroupLabel(shown[k].category),
                     _row(shown[k], grouped, withImages),
-                    const Divider(),
+                    Divider(),
                   ],
               ],
             ),
@@ -336,10 +336,10 @@ class _ProductsTabState extends State<ProductsTab> {
         );
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            if (withImages) ...[ProductThumb(p.imageUrl), const SizedBox(width: 12)],
+            if (withImages) ...[ProductThumb(p.imageUrl), SizedBox(width: 12)],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -348,13 +348,13 @@ class _ProductsTabState extends State<ProductsTab> {
                     p.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
                   ),
                   Text(
                     sub.join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, color: muted),
+                    style: TextStyle(fontSize: 14, color: muted),
                   ),
                 ],
               ),
@@ -368,7 +368,7 @@ class _ProductsTabState extends State<ProductsTab> {
                     children: [
                       TextSpan(
                         text: ' ${p.unitText}',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: muted),
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: muted),
                       ),
                     ],
                   ),
@@ -416,12 +416,12 @@ class _RenameCategoryState extends State<_RenameCategory> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(controller: c, autofocus: true, onChanged: (_) => setState(() {})),
-          const SizedBox(height: 8),
-          const Text(
+          SizedBox(height: 8),
+          Text(
             'ใส่ชื่อหมวดที่มีอยู่แล้วเพื่อรวมสองหมวดเข้าด้วยกัน',
             style: TextStyle(fontSize: 14, color: muted),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           FilledButton(
             onPressed: busy || v.isEmpty || v == widget.name
                 ? null
@@ -436,7 +436,7 @@ class _RenameCategoryState extends State<_RenameCategory> {
                       toast(context, errorText(e), error: true);
                     }
                   },
-            child: const Text('บันทึก'),
+            child: Text('บันทึก'),
           ),
         ],
       ),
@@ -446,7 +446,7 @@ class _RenameCategoryState extends State<_RenameCategory> {
 
 enum _Tab { receive, remove, count, history }
 
-const _tabLabels = {
+final _tabLabels = {
   _Tab.receive: 'รับเข้า',
   _Tab.remove: 'เอาออก',
   _Tab.count: 'นับ',
@@ -521,7 +521,7 @@ class _ProductSheetState extends State<ProductSheet> {
     final body = <Widget>[
       Row(
         children: [
-          if (imageUrl != null) ...[ProductThumb(imageUrl, size: 56), const SizedBox(width: 12)],
+          if (imageUrl != null) ...[ProductThumb(imageUrl, size: 56), SizedBox(width: 12)],
           Expanded(
             child: Text.rich(
               TextSpan(
@@ -529,33 +529,33 @@ class _ProductSheetState extends State<ProductSheet> {
                 children: [
                   TextSpan(
                     text: qty(p.stock),
-                    style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ink),
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ink),
                   ),
                   TextSpan(text: ' $unit   '),
                   TextSpan(
                     text: me!.canSeeCost
                         ? 'ทุน ${baht(p.costPrice)} · ขาย ${baht(p.price)} · เตือนที่ ${qty(p.lowAt)}'
                         : 'ขาย ${baht(p.price)} · เตือนที่ ${qty(p.lowAt)}',
-                    style: const TextStyle(fontSize: 13),
+                    style: TextStyle(fontSize: 13),
                   ),
                 ],
               ),
-              style: const TextStyle(color: muted, fontFeatures: tabular),
+              style: TextStyle(color: muted, fontFeatures: tabular),
             ),
           ),
         ],
       ),
-      const SizedBox(height: 12),
+      SizedBox(height: 12),
       if (!p.isActive && me!.canEditProducts) ...[
         FilledButton(
           onPressed: busy ? null : () => run(() => restoreProduct(p.id), 'นำกลับมาขายแล้ว'),
-          child: const Text('นำกลับมาขาย'),
+          child: Text('นำกลับมาขาย'),
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: 12),
       ],
       if (tabs.length > 1) ...[
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
           child: TextTabs<_Tab>(
@@ -570,7 +570,7 @@ class _ProductSheetState extends State<ProductSheet> {
             }),
           ),
         ),
-        const SizedBox(height: 14),
+        SizedBox(height: 14),
       ],
     ];
 
@@ -583,14 +583,14 @@ class _ProductSheetState extends State<ProductSheet> {
             'จำนวนที่รับเข้า ($unit)',
             NumField(amount, autofocus: true, fontSize: 20, onChanged: (_) => setState(() {})),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           Labeled('ราคาทุนใหม่ต่อ$unit (ไม่ใส่ = ใช้ ${baht(p.costPrice)})', NumField(cost)),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           TextField(
             controller: note,
-            decoration: const InputDecoration(hintText: 'หมายเหตุ เช่น ซื้อจากแม็คโคร'),
+            decoration: InputDecoration(hintText: 'หมายเหตุ เช่น ซื้อจากแม็คโคร'),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           FilledButton(
             onPressed: busy || !(v != null && v > 0)
                 ? null
@@ -607,15 +607,15 @@ class _ProductSheetState extends State<ProductSheet> {
             color: danger,
             onTap: (r) => setState(() => reason = r),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           Labeled('จำนวนที่เอาออก ($unit)', NumField(amount, fontSize: 20, onChanged: (_) => setState(() {}))),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           TextField(
             controller: note,
-            decoration: const InputDecoration(hintText: 'หมายเหตุ เช่น หมดอายุ 5 ธ.ค.'),
+            decoration: InputDecoration(hintText: 'หมายเหตุ เช่น หมดอายุ 5 ธ.ค.'),
           ),
           if (v != null && v > 0) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Text(
               tooMany
                   ? 'มีไม่พอ เหลือแค่ ${qty(p.stock)} $unit'
@@ -623,11 +623,11 @@ class _ProductSheetState extends State<ProductSheet> {
               style: TextStyle(fontSize: 14, color: tooMany ? danger : muted),
             ),
           ],
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: danger,
-              disabledBackgroundColor: danger.withValues(alpha: 0.35),
+              backgroundColor: dangerFill,
+              disabledBackgroundColor: dangerFill.withValues(alpha: 0.35),
             ),
             onPressed: busy || !(v != null && v > 0) || tooMany
                 ? null
@@ -644,24 +644,24 @@ class _ProductSheetState extends State<ProductSheet> {
             'นับได้จริง ($unit)',
             NumField(amount, autofocus: true, fontSize: 20, onChanged: (_) => setState(() {})),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           TextField(
             controller: note,
-            decoration: const InputDecoration(hintText: 'หมายเหตุ เช่น นับประจำเดือน'),
+            decoration: InputDecoration(hintText: 'หมายเหตุ เช่น นับประจำเดือน'),
           ),
           if (v != null && v >= 0) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Text(
               v == p.stock ? 'ตรงกับในระบบ' : '${v < p.stock ? 'ขาด' : 'เกิน'} ${qty((v - p.stock).abs())} $unit',
               style: TextStyle(fontSize: 14, color: v < p.stock ? danger : brand),
             ),
           ],
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           FilledButton(
             onPressed: busy || !(v != null && v >= 0)
                 ? null
                 : () => run(() => adjustStock(p.id, v, noteText), 'บันทึกยอดนับแล้ว'),
-            child: const Text('บันทึกยอดนับ'),
+            child: Text('บันทึกยอดนับ'),
           ),
         ]);
       case _Tab.history:
@@ -682,7 +682,7 @@ class _ProductSheetState extends State<ProductSheet> {
                         widget.onDone(m);
                       }
                     },
-              child: const Text('แก้ไข', style: TextStyle(color: brand, fontWeight: FontWeight.w700)),
+              child: Text('แก้ไข', style: TextStyle(color: brand, fontWeight: FontWeight.w700)),
             )
           : null,
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body),
@@ -717,11 +717,11 @@ class _HistoryState extends State<_History> {
   @override
   Widget build(BuildContext context) {
     final m = moves;
-    if (m == null) return const LoadingRows(count: 4);
+    if (m == null) return LoadingRows(count: 4);
     if (m.isEmpty) return const EmptyText('ยังไม่มีความเคลื่อนไหว');
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: -16),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: line)),
       ),
       child: Column(

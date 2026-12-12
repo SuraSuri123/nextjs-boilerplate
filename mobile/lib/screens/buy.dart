@@ -66,7 +66,7 @@ class _BuyTabState extends State<BuyTab> {
             onRefresh: widget.store.refresh,
             child: ListView(
               children: [
-                const Padding(
+                Padding(
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: Text(
                     'สินค้าที่หมดหรือเหลือถึงจุดเตือน แนะนำให้ซื้อพอถึง 2 เท่าของจุดเตือน แก้จำนวนได้',
@@ -74,7 +74,7 @@ class _BuyTabState extends State<BuyTab> {
                   ),
                 ),
                 if (widget.store.loading)
-                  const LoadingRows()
+                  LoadingRows()
                 else if (list.isEmpty)
                   const EmptyText('สต็อกพอทุกรายการ ยังไม่ต้องซื้อเพิ่ม')
                 else
@@ -89,7 +89,7 @@ class _BuyTabState extends State<BuyTab> {
         ),
         if (list.isNotEmpty)
           Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(top: BorderSide(color: line)),
             ),
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -102,11 +102,11 @@ class _BuyTabState extends State<BuyTab> {
                     children: [
                       TextSpan(
                         text: baht(cost),
-                        style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
+                        style: TextStyle(color: ink, fontWeight: FontWeight.w700),
                       ),
                     ],
                   ),
-                  style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
+                  style: TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -189,7 +189,7 @@ class _BuyTabState extends State<BuyTab> {
             ),
             SizedBox(
               width: 36,
-              child: Text('  ${p.unitText}', style: const TextStyle(fontSize: 14, color: muted)),
+              child: Text('  ${p.unitText}', style: TextStyle(fontSize: 14, color: muted)),
             ),
           ],
         ),

@@ -17,8 +17,8 @@ class ReceiptView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const base = TextStyle(fontSize: 14, color: Colors.black, height: 1.35, fontFeatures: tabular);
-    const bold = TextStyle(fontWeight: FontWeight.w700);
+    final base = TextStyle(fontSize: 14, color: Colors.black, height: 1.35, fontFeatures: tabular);
+    final bold = TextStyle(fontWeight: FontWeight.w700);
     Widget pair(String l, String r, {TextStyle? style}) => DefaultTextStyle.merge(
       style: style,
       child: Row(
@@ -29,14 +29,14 @@ class ReceiptView extends StatelessWidget {
         ],
       ),
     );
-    const rule = Padding(
+    final rule = Padding(
       padding: EdgeInsets.symmetric(vertical: 6),
       child: Divider(color: Colors.black, height: 1, thickness: 1),
     );
     final s = sale;
     final change = s.change;
     final vat = s.vatRate != null;
-    final small = const TextStyle(fontSize: 12);
+    final small = TextStyle(fontSize: 12);
     String plain(double v) => baht(v).replaceFirst('฿', '');
 
     return DefaultTextStyle(
@@ -47,7 +47,7 @@ class ReceiptView extends StatelessWidget {
           Text(
             header.name,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
           ),
           if (header.address != null) Text(header.address!, textAlign: TextAlign.center),
           if (header.phone != null) Text('โทร ${header.phone}', textAlign: TextAlign.center),
@@ -56,7 +56,7 @@ class ReceiptView extends StatelessWidget {
             Text(header.branchLabel, textAlign: TextAlign.center, style: small),
           ],
           if (s.isTaxInvoice && s.posNo != null) Text('POS# ${s.posNo}', textAlign: TextAlign.center, style: small),
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Text(s.isTaxInvoice ? 'ใบกำกับภาษีอย่างย่อ' : 'ใบเสร็จรับเงิน', textAlign: TextAlign.center, style: bold),
           rule,
           pair('เลขที่', s.number),
@@ -75,7 +75,7 @@ class ReceiptView extends StatelessWidget {
             pair('รวม', baht(s.subtotal).replaceFirst('฿', '')),
             pair('ส่วนลด', '-${baht(s.discount).replaceFirst('฿', '')}'),
           ],
-          pair('ยอดสุทธิ', baht(s.total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          pair('ยอดสุทธิ', baht(s.total), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           if (vat && s.isTaxInvoice) ...[
             if (s.exemptAmount > 0) pair('สินค้ายกเว้น VAT', plain(s.exemptAmount), style: small),
             pair('มูลค่าก่อน VAT', plain(s.vatBase), style: small),
@@ -92,8 +92,8 @@ class ReceiptView extends StatelessWidget {
             rule,
             Text('ออกใบกำกับภาษีเต็มรูปแล้ว เลขที่ ${s.taxInvoiceNo}', textAlign: TextAlign.center, style: small),
           ],
-          if (s.queued) ...[rule, const Text('ยังไม่ได้ส่งเข้าระบบ (ไม่มีเน็ต)', textAlign: TextAlign.center)],
-          if (s.voided) ...[rule, const Text('คืนเงินทั้งบิลแล้ว', textAlign: TextAlign.center, style: bold)],
+          if (s.queued) ...[rule, Text('ยังไม่ได้ส่งเข้าระบบ (ไม่มีเน็ต)', textAlign: TextAlign.center)],
+          if (s.voided) ...[rule, Text('คืนเงินทั้งบิลแล้ว', textAlign: TextAlign.center, style: bold)],
           for (final r in s.refunds) ...[
             rule,
             pair('คืนเงิน ${dateTimeLabel(r.date)}', '-${plain(r.amount)}', style: bold),
@@ -132,10 +132,10 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: line)),
               ),
-              padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+              padding: EdgeInsets.fromLTRB(16, 4, 4, 4),
               child: Row(
                 children: [
                   Expanded(
@@ -150,23 +150,24 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                         final r = await openRefund(context, sale);
                         if (r != null && mounted) setState(() => sale = r);
                       },
-                      child: const Text('คืนเงิน', style: TextStyle(color: danger, fontWeight: FontWeight.w600)),
+                      child: Text('คืนเงิน', style: TextStyle(color: danger, fontWeight: FontWeight.w600)),
                     ),
                   TextButton(
                     onPressed: () => Navigator.pop(context, sale),
-                    child: const Text('ปิด', style: TextStyle(color: muted)),
+                    child: Text('ปิด', style: TextStyle(color: muted)),
                   ),
                 ],
               ),
             ),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 20),
+                padding: EdgeInsets.symmetric(vertical: 20),
                 child: Center(
                   child: Container(
                     width: 300,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(border: Border.all(color: line)),
+                    padding: EdgeInsets.all(16),
+                    // a paper slip: white in the dark look too
+                    decoration: BoxDecoration(color: Colors.white, border: Border.all(color: line)),
                     child: ReceiptView(sale: sale, header: me!.receipt),
                   ),
                 ),
@@ -175,18 +176,18 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
             if (justSold && sale.change != null && sale.change! > 0)
               Container(
                 color: brandSoft,
-                padding: const EdgeInsets.symmetric(vertical: 12),
+                padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   'เงินทอน ${baht(sale.change!)}',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: brand),
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: brand),
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: FilledButton(
                 onPressed: () => Navigator.pop(context, sale),
-                style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                style: FilledButton.styleFrom(textStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 child: Text(justSold ? 'ขายบิลต่อไป' : 'กลับ'),
               ),
             ),
@@ -230,17 +231,17 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
         if (r != null && r.refunds.length != s.refunds.length) _load();
       },
       child: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: line)),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: EdgeInsets.symmetric(vertical: 12),
         child: Row(
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(s.number, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(s.number, style: TextStyle(fontWeight: FontWeight.w600)),
                   Text(
                     '${timeLabel(s.date)} · ${paymentLabels[s.payment] ?? s.payment}'
                     '${s.refundLabel != null ? ' · ${s.refundLabel}' : ''}${s.queued ? ' · ยังไม่ซิงค์' : ''}',
@@ -278,7 +279,7 @@ class _TodayReceiptsSheetState extends State<TodayReceiptsSheet> {
               children: [ErrorLine('โหลดบิลจากระบบไม่ได้: $error'), for (final s in queued) _row(context, s)],
             )
           : list == null
-          ? (queued.isEmpty ? const LoadingRows() : Column(children: [for (final s in queued) _row(context, s)]))
+          ? (queued.isEmpty ? LoadingRows() : Column(children: [for (final s in queued) _row(context, s)]))
           : list.isEmpty
           ? const EmptyText('วันนี้ยังไม่มีบิล')
           : Column(children: [for (final s in list) _row(context, s)]),

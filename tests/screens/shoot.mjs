@@ -104,19 +104,29 @@ if (APP) {
   const session = JSON.stringify(
     JSON.stringify({ access_token: OWNER, refresh_token: 'r-' + OWNER, expires_at: 4102444800, user: { id: OWNER } }),
   );
-  for (const size of SIZES.filter((s) => s.name !== 'desktop')) {
+  // Every size in the light look; a phone and a tablet also in the dark look.
+  const runs = SIZES.filter((s) => s.name !== 'desktop').flatMap((s) =>
+    s.name === 'phone' || s.name === 'tablet-landscape'
+      ? [{ ...s, look: 'light' }, { ...s, name: `${s.name}-dark`, look: 'dark' }]
+      : [{ ...s, look: 'light' }],
+  );
+  for (const size of runs) {
     const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     const page = await ctx.newPage();
     const reached = watch(page, `app ${size.name}`);
     await page.goto(APP);
-    await page.evaluate((s) => {
-      localStorage.clear();
-      localStorage.setItem('flutter.auth_session_v1', s);
-    }, session);
+    await page.evaluate(
+      ([s, look]) => {
+        localStorage.clear();
+        localStorage.setItem('flutter.auth_session_v1', s);
+        localStorage.setItem('flutter.look_v1', JSON.stringify(look));
+      },
+      [session, size.look],
+    );
     await page.reload();
     await page.waitForTimeout(6000);
     await page.screenshot({ path: `${out}/app-${size.name}-1-sell.png` });
-    if (size.width >= 900) {
+    if (size.width >= 900 && size.look === 'light') {
       // Cart open beside the products: water twice and a coke (the first
       // tile is rice by the kilo, which asks for a weight instead).
       for (const x of [293, 293, 438]) await page.mouse.click(x, 190);

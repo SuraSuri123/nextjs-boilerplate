@@ -19,6 +19,12 @@ select 1/0;
 \endif
 \else
 update products set image_url = 'https://example.com/water.jpg' where name = 'น้ำดื่ม 600 มล.';
+-- an old schema that already has tile_mode keeps the owner's choice: show the photo
+select exists (select 1 from information_schema.columns
+               where table_name = 'products' and column_name = 'tile_mode') as has_tile \gset
+\if :has_tile
+update products set tile_mode = 'image' where name = 'น้ำดื่ม 600 มล.';
+\endif
 select exists (select 1 from pg_proc where proname = 'checkout_sale') as has_checkout \gset
 \if :has_checkout
 select product_id as water from products where name = 'น้ำดื่ม 600 มล.' \gset

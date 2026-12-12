@@ -7,7 +7,7 @@ import '../ui.dart';
 
 enum _Kind { all, inn, sale, out, adjust }
 
-const _kinds = <_Kind, (String, List<String>?)>{
+final _kinds = <_Kind, (String, List<String>?)>{
   _Kind.all: ('ทั้งหมด', null),
   _Kind.inn: ('รับเข้า', ['receive', 'create']),
   _Kind.sale: ('ขาย', ['sale', 'void']),
@@ -60,7 +60,7 @@ class _MovesTabState extends State<MovesTab> {
     final today = todayTH();
     final m = moves;
     var inValue = 0.0, outCount = 0, outValue = 0.0;
-    for (final x in m ?? const <StockMove>[]) {
+    for (final x in m ?? <StockMove>[]) {
       if (x.reason == 'receive' || x.reason == 'create') inValue += (x.unitCost ?? 0) * x.change;
       if (removeReasons.contains(x.reason)) {
         outCount++;
@@ -71,7 +71,7 @@ class _MovesTabState extends State<MovesTab> {
     return Column(
       children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: line)),
           ),
           child: Column(
@@ -87,7 +87,7 @@ class _MovesTabState extends State<MovesTab> {
                       }),
               ),
               TextTabs<int>(
-                items: const [(1, 'วันเดียว'), (7, '7 วัน'), (30, '30 วัน')],
+                items: [(1, 'วันเดียว'), (7, '7 วัน'), (30, '30 วัน')],
                 selected: days,
                 onTap: (d) => _set(() => days = d),
               ),
@@ -107,32 +107,32 @@ class _MovesTabState extends State<MovesTab> {
               children: [
                 if (m != null && m.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
                     child: Text.rich(
                       TextSpan(
                         text: '${m.length} รายการ',
                         children: [
                           if (inValue > 0) ...[
-                            const TextSpan(text: ' · รับเข้ามูลค่า '),
+                            TextSpan(text: ' · รับเข้ามูลค่า '),
                             TextSpan(
                               text: baht(inValue),
-                              style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
+                              style: TextStyle(color: ink, fontWeight: FontWeight.w700),
                             ),
                           ],
                           if (outCount > 0) ...[
-                            const TextSpan(text: ' · เอาออกมูลค่า '),
+                            TextSpan(text: ' · เอาออกมูลค่า '),
                             TextSpan(
                               text: baht(outValue),
-                              style: const TextStyle(color: danger, fontWeight: FontWeight.w700),
+                              style: TextStyle(color: danger, fontWeight: FontWeight.w700),
                             ),
                           ],
                         ],
                       ),
-                      style: const TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
+                      style: TextStyle(fontSize: 14, color: muted, fontFeatures: tabular),
                     ),
                   ),
                 if (m == null)
-                  const LoadingRows()
+                  LoadingRows()
                 else if (m.isEmpty)
                   const EmptyText('ไม่มีความเคลื่อนไหวในช่วงนี้')
                 else ...[
@@ -146,7 +146,7 @@ class _MovesTabState extends State<MovesTab> {
                     const Divider(),
                   ],
                   if (m.length >= 300)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.all(12),
                       child: Text(
                         'แสดง 300 รายการล่าสุด เลือกช่วงวันให้สั้นลงเพื่อดูทั้งหมด',
