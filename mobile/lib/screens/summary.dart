@@ -6,11 +6,13 @@ import '../format.dart';
 import '../models.dart';
 import '../outbox.dart';
 import '../ui.dart';
+import 'dashboard.dart';
 import 'refund.dart';
 
-enum _Mode { day, month, product }
+enum _Mode { overview, day, month, product }
 
-/// Income per day and per month, the bills of a day, and sales per product.
+/// The overview with its live chart, income per day and per month, the bills
+/// of a day, and sales per product.
 class SummaryScreen extends StatefulWidget {
   const SummaryScreen({super.key});
   @override
@@ -18,7 +20,7 @@ class SummaryScreen extends StatefulWidget {
 }
 
 class _SummaryScreenState extends State<SummaryScreen> {
-  _Mode mode = _Mode.day;
+  _Mode mode = _Mode.overview;
   String day = todayTH();
   String month = thisMonthTH();
   bool productByDay = false;
@@ -42,7 +44,12 @@ class _SummaryScreenState extends State<SummaryScreen> {
                 child: TextTabs<_Mode>(
                   expand: true,
                   fontSize: 15,
-                  items: [(_Mode.day, 'รายวัน'), (_Mode.month, 'รายเดือน'), (_Mode.product, 'รายสินค้า')],
+                  items: [
+                    (_Mode.overview, 'ภาพรวม'),
+                    (_Mode.day, 'รายวัน'),
+                    (_Mode.month, 'รายเดือน'),
+                    (_Mode.product, 'รายสินค้า'),
+                  ],
                   selected: mode,
                   onTap: (m) => setState(() => mode = m),
                 ),
@@ -53,13 +60,16 @@ class _SummaryScreenState extends State<SummaryScreen> {
                   selected: productByDay,
                   onTap: (v) => setState(() => productByDay = v),
                 ),
-              byDay
-                  ? PeriodStepper(
+              if (mode == _Mode.overview)
+                const SizedBox.shrink()
+              else if (byDay)
+                PeriodStepper(
                       label: day == today ? 'วันนี้ · ${dayLabel(day)}' : dayLabel(day),
                       onPrev: () => setState(() => day = addDays(day, -1)),
                       onNext: day.compareTo(today) >= 0 ? null : () => setState(() => day = addDays(day, 1)),
                     )
-                  : PeriodStepper(
+              else
+                PeriodStepper(
                       label: monthLabel(month),
                       onPrev: () => setState(() => month = addMonths(month, -1)),
                       onNext: month.compareTo(thisMonthTH()) >= 0
@@ -71,6 +81,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
         ),
         Expanded(
           child: switch (mode) {
+            _Mode.overview => const OverviewView(),
             _Mode.day => _DayView(key: ValueKey(day), day: day),
             _Mode.month => _MonthView(
               key: ValueKey(month),

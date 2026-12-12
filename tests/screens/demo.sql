@@ -39,3 +39,19 @@ set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 select refund_sale(format('{"sale_id":%s,"items":[{"sale_item_id":%s,"quantity":2}],"reason":"ขวดบุบ"}', :demo_refund,
   :demo_refund_line)::jsonb) is not null;
 reset role;
+
+-- v11: earlier bills for the overview chart: one or two a day for the last
+-- two weeks, and a few earlier today, sold now and then moved back in time.
+create temp table demo_past as
+select k, (now() - make_interval(hours => h)) as at, jsonb_build_object(
+  'items', jsonb_build_array(jsonb_build_object('product_id', p.product_id, 'quantity', 1 + (k * 7) % 4)),
+  'pay', 'cash', 'receipt_no', 'HIST-' || lpad(k::text, 6, '0')) as bill
+from (select k, case when k <= 3 then k * 2 else (k - 3) * 24 + (k % 3) * 3 end as h
+      from generate_series(1, 16) k) s
+join products p on p.name = case when s.k % 2 = 0 then 'โค้ก 325 มล.' else 'น้ำดื่ม 600 มล.' end;
+grant select on demo_past to authenticated;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select checkout_sale(bill) is not null from demo_past order by k;
+reset role;
+update sales s set sale_date = d.at from demo_past d where s.receipt_no = d.bill->>'receipt_no';

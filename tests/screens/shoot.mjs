@@ -146,6 +146,16 @@ if (APP) {
     // be found by their words instead of by position.
     await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
     await page.waitForTimeout(500);
+    // The summary opens on the overview (v11): numbers, live chart, table.
+    // Tap a point on the chart, then go to the day's bills.
+    await page.getByText('7 วัน', { exact: true }).first().click();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/app-${size.name}-3a-overview-week.png` });
+    await page.getByText('วันนี้', { exact: true }).first().click();
+    await page.waitForTimeout(1500);
+    await page.getByText('รายวัน', { exact: true }).first().click();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/app-${size.name}-3b-summary-day.png` });
     // Refund sheet of the first bill that can still be refunded (still on the summary).
     await page.getByRole('button', { name: 'คืนเงิน', exact: true }).first().click();
     await page.waitForTimeout(1200);
