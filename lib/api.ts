@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client';
 import { reportBranch, resetBranches, stockBranch } from '@/lib/branch';
 import type {
   Branch,
+  BranchCard,
   BranchInput,
   BranchTotals,
   PriceRow,
@@ -54,6 +55,9 @@ const sb = () => (stockBranch() === null ? {} : { p_branch: stockBranch() });
 const rb = () => (reportBranch() === null ? {} : { p_branch: reportBranch() });
 /** Reports that are always about one branch: "every branch" falls back to the main one. */
 const rb1 = () => (reportBranch() ? { p_branch: reportBranch() } : {});
+/** v11: a branch named by the page (the branch cards) wins over the picker. */
+const at = (branch: number | undefined, fallback: () => object) =>
+  branch === undefined ? fallback() : { p_branch: branch };
 const productCache = () => PRODUCT_CACHE + (stockBranch() === null ? '' : `_b${stockBranch()}`);
 
 // ---------------------------------------------------------------------
@@ -281,8 +285,8 @@ export function refundSale(saleId: number, pay: 'cash' | 'transfer', reason: str
 }
 
 /** Sales of one Thai day (YYYY-MM-DD), newest first. */
-export async function salesOfDay(day: string): Promise<Sale[]> {
-  const rows = await unwrap<Sale[]>(db().rpc('sales_of_day', { p_day: day, ...rb() }));
+export async function salesOfDay(day: string, branch?: number): Promise<Sale[]> {
+  const rows = await unwrap<Sale[]>(db().rpc('sales_of_day', { p_day: day, ...at(branch, rb) }));
   return rows.map((s) => ({
     ...num(s, ['subtotal', 'discount_amount', 'total_amount', 'cost_amount', 'vat_base', 'vat_amount', 'exempt_amount']),
     vat_rate: s.vat_rate == null ? null : Number(s.vat_rate),
@@ -303,9 +307,14 @@ export async function shiftsOfDay(day: string): Promise<Shift[]> {
 }
 
 /** Totals per day or per month between two dates (inclusive). */
-export async function incomeSummary(from: string, to: string, group: 'day' | 'month'): Promise<SummaryRow[]> {
+export async function incomeSummary(
+  from: string,
+  to: string,
+  group: 'day' | 'month',
+  branch?: number
+): Promise<SummaryRow[]> {
   const rows = await unwrap<SummaryRow[]>(
-    db().rpc('income_summary', { p_from: from, p_to: to, p_group: group, ...rb() })
+    db().rpc('income_summary', { p_from: from, p_to: to, p_group: group, ...at(branch, rb) })
   );
   return rows.map((r) => num(r, ['bills', 'revenue', 'cost', 'profit', 'cash', 'transfer', 'refunds']));
 }
@@ -387,7 +396,7 @@ export async function productMoves(productId: number, limit = 50): Promise<Stock
 export async function stockReport(from: string, to: string): Promise<StockReportRow[]> {
   const rows = await unwrap<StockReportRow[]>(db().rpc('stock_report', { p_from: from, p_to: to, ...sb() }));
   return rows.map((r) =>
-    num(r, ['cost_price', 'opening', 'received', 'received_value', 'sold', 'removed', 'removed_value', 'adjusted', 'closing'])
+    num(r, ['cost_price', 'opening', 'received', 'received_value', 'sold', 'removed', 'removed_value', 'adjusted', 'closing', 'transferred'])
   );
 }
 
@@ -425,8 +434,10 @@ export async function removeProductImage(productId: number, oldUrl: string | nul
 }
 
 /** Sales, cost and profit per product between two Thai dates (inclusive). */
-export async function productSales(from: string, to: string): Promise<ProductSalesRow[]> {
-  const rows = await unwrap<ProductSalesRow[]>(db().rpc('product_sales', { p_from: from, p_to: to, ...rb() }));
+export async function productSales(from: string, to: string, branch?: number): Promise<ProductSalesRow[]> {
+  const rows = await unwrap<ProductSalesRow[]>(
+    db().rpc('product_sales', { p_from: from, p_to: to, ...at(branch, rb) })
+  );
   return rows.map((r) => num(r, ['quantity', 'bills', 'revenue', 'cost', 'profit']));
 }
 
@@ -476,4 +487,32 @@ export function saveBranchPrices(
 export async function branchSummary(from: string, to: string): Promise<BranchTotals[]> {
   const rows = await unwrap<BranchTotals[]>(db().rpc('branch_summary', { p_from: from, p_to: to }));
   return rows.map((r) => num(r, ['bills', 'revenue', 'cost', 'profit', 'cash', 'transfer', 'refunds']));
+}
+
+// ---------------------------------------------------------------------
+// v11: the main branch is the warehouse; branch cards
+// ---------------------------------------------------------------------
+
+/** Products on sale at one branch, with that branch's price and stock. */
+export async function branchProducts(branch: number): Promise<Product[]> {
+  const rows = await unwrap<Product[]>(db().rpc('list_products', { p_active: true, p_branch: branch }));
+  return rows.map((p) => num(p, ['price', 'cost_price', 'stock_quantity', 'low_stock_at']));
+}
+
+/** Sends goods from the main branch to another one; the main branch's stock goes down. */
+export function transferStock(toBranch: number, items: { product_id: number; quantity: number }[], note: string | null) {
+  return unwrap<number>(db().rpc('transfer_stock', { p_to_branch: toBranch, p_items: items, p_note: note }));
+}
+
+/** One card per branch: today, this month, the last days of sales and stock. */
+export async function branchOverview(days = 14): Promise<BranchCard[]> {
+  const rows = await unwrap<BranchCard[]>(db().rpc('branch_overview', { p_days: days }));
+  const money = (t: BranchCard['today']) => num(t, ['bills', 'revenue', 'profit']);
+  return rows.map((r) => ({
+    ...r,
+    today: money(r.today),
+    month: money(r.month),
+    days: (r.days ?? []).map((d) => ({ day: d.day, revenue: Number(d.revenue) })),
+    stock: num(r.stock, ['products', 'low', 'out', 'value']),
+  }));
 }

@@ -11,12 +11,20 @@ select tile_mode = 'image' as photo_kept from products where name = 'น้ำ�
 \echo 'upgrade: product photo LOST from the sell screen'
 select 1/0;
 \endif
--- v10: stock, prices and costs moved to the main branch unchanged
+-- v10: stock, prices and costs moved to the main branch unchanged (only
+-- checked when the old schema had no branches yet: from v10 on, products
+-- no longer hold the live stock)
+select coalesce((select pre_v10 from public.upgrade_marks), true) as pre_v10 \gset
+\if :pre_v10
 select count(*) = 0 as stock_kept from products p
 left join branch_stock bs on bs.product_id = p.product_id
   and bs.branch_id = (select branch_id from branches where store_id = p.store_id and is_main)
 where bs.product_id is null or (bs.stock_quantity, bs.price, bs.cost_price, bs.low_stock_at)
   is distinct from (p.stock_quantity, p.price, p.cost_price, p.low_stock_at) \gset
+\else
+select true as stock_kept \gset
+\echo 'upgrade: old schema already had branches, stock move check skipped'
+\endif
 select count(*) = 0 as branch_set from sales where branch_id is null \gset
 \if :stock_kept
 \echo 'upgrade: stock and prices now at the main branch'
@@ -36,6 +44,7 @@ select 1/0;
 select 1/0;
 \endif
 \else
+create table if not exists public.upgrade_marks as select to_regclass('public.branch_stock') is null as pre_v10;
 update products set image_url = 'https://example.com/water.jpg' where name = 'น้ำดื่ม 600 มล.';
 -- an old schema that already has tile_mode keeps the owner's choice: show the photo
 select exists (select 1 from information_schema.columns

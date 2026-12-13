@@ -32,6 +32,9 @@
 --     branch; each branch has its own receipt and tax details. Staff work
 --     at one branch; the main branch runs products, prices and stock for
 --     all. Calls take p_branch (null = the caller's own branch).
+--   * v11: the main branch is also the warehouse. Other branches get goods
+--     only from it (transfer_stock): what a branch receives leaves the
+--     main branch's stock. branch_overview feeds the branch cards.
 -- =====================================================================
 
 create table if not exists products (
@@ -535,6 +538,15 @@ create index if not exists sales_branch_date_idx on sales (branch_id, sale_date)
 create index if not exists refunds_branch_date_idx on refunds (branch_id, refunded_at);
 create index if not exists shifts_branch_opened_idx on shifts (branch_id, opened_at);
 create index if not exists stock_movements_branch_idx on stock_movements (branch_id, product_id, created_at);
+
+-- v11: goods sent from the main branch to another branch: one move out at
+-- the main branch (transfer_out) and one in at the other (transfer_in),
+-- each naming the other branch.
+alter table stock_movements add column if not exists other_branch_id bigint references branches (branch_id);
+alter table stock_movements drop constraint if exists stock_movements_reason_check;
+alter table stock_movements add constraint stock_movements_reason_check
+  check (reason in ('sale', 'void', 'refund', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return',
+                    'transfer_in', 'transfer_out'));
 
 -- People added without a branch (the Edge Function "admin-users") start
 -- at the main branch; the owner can move them.
@@ -1489,6 +1501,10 @@ declare
   v_stock numeric;
   v_new_cost numeric;
 begin
+  -- v11: other branches are stocked from the main branch (transfer_stock)
+  if not exists (select 1 from branches b where b.branch_id = v_branch and b.is_main) then
+    raise exception 'สาขาย่อยรับของจากสาขาหลักเท่านั้น ใช้ "เติมจากสาขาหลัก"';
+  end if;
   update branch_stock set
     stock_quantity = stock_quantity + v_qty,
     cost_price = coalesce(v_cost, cost_price),
@@ -1597,6 +1613,84 @@ begin
   return v_stock.stock_quantity - v_qty;
 end $$;
 
+-- transfer_stock (v11): send goods from the main branch to another branch.
+-- The main branch's stock goes down by what the branch gets. All or nothing;
+-- refused when the main branch has less than is sent. The branch's cost
+-- becomes the average of what it had and what arrived (at the main
+-- branch's cost). p_items: [{"product_id": 1, "quantity": 12}, ...]
+create or replace function transfer_stock(p_to_branch bigint, p_items jsonb, p_note text default null)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('receive');
+  v_to    branches;
+  v_main  bigint;
+  v_note  text := private.clean(p_note, 300, 'หมายเหตุ');
+  v_item  record;
+  v_src   branch_stock;
+  v_dst   branch_stock;
+  v_qty   numeric;
+  v_have  numeric;
+  v_cost  numeric;
+  v_name  text;
+  v_count integer := 0;
+begin
+  if not private.at_main(v_me) then
+    raise exception 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้' using errcode = '42501';
+  end if;
+  select b.branch_id into v_main from branches b where b.store_id = v_me.store_id and b.is_main;
+  select * into v_to from branches b where b.branch_id = p_to_branch and b.store_id = v_me.store_id;
+  if not found then
+    raise exception 'ไม่พบสาขา';
+  end if;
+  if v_to.is_main then
+    raise exception 'เลือกสาขาที่จะส่งของไป (ไม่ใช่สาขาหลัก)';
+  end if;
+  if not v_to.is_active then
+    raise exception 'สาขานี้ปิดอยู่';
+  end if;
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'ไม่มีรายการที่จะส่ง';
+  end if;
+  if jsonb_array_length(p_items) > 300 then
+    raise exception 'รายการมากเกินไป';
+  end if;
+  -- one product at a time, always in the same order (no deadlocks)
+  for v_item in
+    select (e->>'product_id')::bigint as product_id, sum((e->>'quantity')::numeric) as quantity
+    from jsonb_array_elements(p_items) e
+    group by 1
+    order by 1
+  loop
+    v_qty := private.check_qty(v_item.quantity);
+    select * into v_src from branch_stock
+    where branch_id = v_main and product_id = v_item.product_id and store_id = v_me.store_id for update;
+    select * into v_dst from branch_stock
+    where branch_id = v_to.branch_id and product_id = v_item.product_id for update;
+    if v_src.product_id is null or v_dst.product_id is null then
+      raise exception 'ไม่พบสินค้า';
+    end if;
+    if v_src.stock_quantity < v_qty then
+      select name into v_name from products where product_id = v_item.product_id;
+      raise exception 'สาขาหลักมี % ไม่พอ (เหลือ %)', v_name, v_src.stock_quantity;
+    end if;
+    v_have := greatest(v_dst.stock_quantity, 0);
+    v_cost := round((v_have * v_dst.cost_price + v_qty * v_src.cost_price) / (v_have + v_qty), 2);
+    update branch_stock set stock_quantity = stock_quantity - v_qty, updated_at = now()
+    where branch_id = v_main and product_id = v_item.product_id;
+    update branch_stock set stock_quantity = stock_quantity + v_qty, cost_price = v_cost, updated_at = now()
+    where branch_id = v_to.branch_id and product_id = v_item.product_id;
+    insert into stock_movements (store_id, branch_id, product_id, change, reason, note, balance, unit_cost, created_by,
+                                 other_branch_id)
+    values (v_me.store_id, v_main, v_item.product_id, -v_qty, 'transfer_out', v_note, v_src.stock_quantity - v_qty,
+            v_src.cost_price, v_me.user_id, v_to.branch_id),
+           (v_me.store_id, v_to.branch_id, v_item.product_id, v_qty, 'transfer_in', v_note, v_dst.stock_quantity + v_qty,
+            v_src.cost_price, v_me.user_id, v_main);
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end $$;
+
 -- list_moves: stock movements of one branch (p_branch, or the caller's),
 -- newest first. Thai days, inclusive.
 drop function if exists list_moves(date, date, bigint, text[], integer);
@@ -1617,10 +1711,12 @@ begin
                   then sm.unit_cost end as unit_cost,
              sm.created_at,
              jsonb_build_object('name', p.name, 'unit', p.unit) as products,
-             st.display_name as created_by_name
+             st.display_name as created_by_name,
+             ob.name as other_branch_name
       from stock_movements sm
       join products p on p.product_id = sm.product_id
       left join staff st on st.user_id = sm.created_by
+      left join branches ob on ob.branch_id = sm.other_branch_id
       where sm.store_id = v_me.store_id and sm.branch_id = v_branch
         and sm.created_at >= (p_from::timestamp at time zone 'Asia/Bangkok')
         and sm.created_at <  ((p_to + 1)::timestamp at time zone 'Asia/Bangkok')
@@ -1647,9 +1743,10 @@ begin
       select sm.movement_id, sm.product_id, sm.change, sm.reason, sm.sale_id, sm.note, sm.balance,
              case when private.allowed(v_me, 'reports') or private.allowed(v_me, 'edit_products')
                   then sm.unit_cost end as unit_cost,
-             sm.created_at, st.display_name as created_by_name
+             sm.created_at, st.display_name as created_by_name, ob.name as other_branch_name
       from stock_movements sm
       left join staff st on st.user_id = sm.created_by
+      left join branches ob on ob.branch_id = sm.other_branch_id
       where sm.store_id = v_me.store_id and sm.branch_id = v_branch and sm.product_id = p_product_id
       order by sm.movement_id desc
       limit least(greatest(coalesce(p_limit, 50), 1), 500)
@@ -2747,12 +2844,71 @@ begin
   ), '[]'::jsonb);
 end $$;
 
+-- branch_overview (v11): one card per branch for the website: today, this
+-- month, the last p_days days of sales (for a small chart), and stock.
+-- Counted as income_summary counts. Owner or main-branch staff with reports.
+create or replace function branch_overview(p_days integer default 14) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('reports');
+  v_today date := (now() at time zone 'Asia/Bangkok')::date;
+  v_days  integer := least(greatest(coalesce(p_days, 14), 1), 92);
+  v_first date := least(date_trunc('month', v_today)::date, v_today - (v_days - 1));
+  v_t0    timestamptz := v_first::timestamp at time zone 'Asia/Bangkok';
+  v_owner boolean := v_me.role = 'owner';
+begin
+  if not private.at_main(v_me) then
+    raise exception 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้' using errcode = '42501';
+  end if;
+  return coalesce((
+    with ev as (
+      select s.branch_id, (s.sale_date at time zone 'Asia/Bangkok')::date as day, 1 as bills,
+             s.total_amount as revenue, s.cost_amount as cost
+      from sales s
+      where s.store_id = v_me.store_id and s.status = 'completed' and s.sale_date >= v_t0
+      union all
+      select r.branch_id, (r.refunded_at at time zone 'Asia/Bangkok')::date, 0, -r.amount, -r.cost_amount
+      from refunds r join sales s on s.sale_id = r.sale_id
+      where r.store_id = v_me.store_id and s.status = 'completed' and r.refunded_at >= v_t0
+    ),
+    daily as (
+      select ev.branch_id, ev.day, sum(ev.bills)::int as bills, sum(ev.revenue) as revenue, sum(ev.cost) as cost
+      from ev group by 1, 2
+    )
+    select jsonb_agg(jsonb_build_object(
+      'branch_id', b.branch_id, 'name', b.name, 'is_main', b.is_main, 'is_active', b.is_active,
+      'staff', case when v_owner then (select count(*) from staff st where st.branch_id = b.branch_id and st.is_active) end,
+      'today', (select jsonb_build_object('bills', coalesce(sum(d.bills), 0), 'revenue', coalesce(sum(d.revenue), 0),
+                                          'profit', coalesce(sum(d.revenue - d.cost), 0))
+                from daily d where d.branch_id = b.branch_id and d.day = v_today),
+      'month', (select jsonb_build_object('bills', coalesce(sum(d.bills), 0), 'revenue', coalesce(sum(d.revenue), 0),
+                                          'profit', coalesce(sum(d.revenue - d.cost), 0))
+                from daily d where d.branch_id = b.branch_id and d.day >= date_trunc('month', v_today)::date),
+      'days', (select jsonb_agg(jsonb_build_object('day', g.day, 'revenue', coalesce(d.revenue, 0)) order by g.day)
+               from generate_series(v_today - (v_days - 1), v_today, interval '1 day') as g0(t)
+               cross join lateral (select g0.t::date as day) g
+               left join daily d on d.branch_id = b.branch_id and d.day = g.day),
+      'stock', (select jsonb_build_object(
+                  'products', count(*) filter (where p.track_stock),
+                  'low', count(*) filter (where p.track_stock and bs.stock_quantity > 0 and bs.stock_quantity <= bs.low_stock_at),
+                  'out', count(*) filter (where p.track_stock and bs.stock_quantity <= 0),
+                  'value', coalesce(round(sum(greatest(bs.stock_quantity, 0) * bs.cost_price), 2), 0))
+                from branch_stock bs join products p on p.product_id = bs.product_id
+                where bs.branch_id = b.branch_id and p.is_active and bs.is_sold)
+    ) order by not b.is_main, b.name)
+    from branches b
+    where b.store_id = v_me.store_id
+  ), '[]'::jsonb);
+end $$;
+
 -- stock_report: per product, what came in and went out between two Thai
 -- dates (inclusive), with opening and closing stock worked back from the
 -- current stock and the movement log.
 -- v10: p_branch null = the caller's branch, 0 = every branch together.
 drop function if exists stock_report(date, date);
 drop function if exists stock_report(date, date, bigint);
+-- v11: transferred = goods in from the main branch (+) or sent out to other
+-- branches (-); zero when every branch is counted together.
 create function stock_report(p_from date, p_to date, p_branch bigint default null)
 returns table (
   product_id     bigint,
@@ -2768,7 +2924,8 @@ returns table (
   removed        numeric,
   removed_value  numeric,
   adjusted       numeric,
-  closing        numeric
+  closing        numeric,
+  transferred    numeric
 )
 language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
@@ -2796,7 +2953,9 @@ begin
       coalesce(-sum(sm.change * coalesce(sm.unit_cost, 0)) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
                                          and sm.reason in ('waste', 'use', 'lost', 'return')), 0) as removed_value,
       coalesce(sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
-                                        and sm.reason = 'adjust'), 0) as adjusted
+                                        and sm.reason = 'adjust'), 0) as adjusted,
+      coalesce(sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
+                                        and sm.reason in ('transfer_in', 'transfer_out')), 0) as transferred
     from stock_movements sm cross join bounds b
     where sm.store_id = v_me.store_id and (v_br is null or sm.branch_id = v_br) and sm.created_at >= b.t0
     group by sm.product_id
@@ -2816,7 +2975,7 @@ begin
          q.stock_quantity - coalesce(m.after_end, 0) - coalesce(m.in_range, 0),
          coalesce(m.received, 0), round(coalesce(m.received_value, 0), 2), coalesce(m.sold, 0),
          coalesce(m.removed, 0), round(coalesce(m.removed_value, 0), 2), coalesce(m.adjusted, 0),
-         q.stock_quantity - coalesce(m.after_end, 0)
+         q.stock_quantity - coalesce(m.after_end, 0), coalesce(m.transferred, 0)
   from products p
   join q on q.product_id = p.product_id
   left join m on m.product_id = p.product_id
@@ -2946,7 +3105,7 @@ begin
                         'shift_open', 'shift_cash', 'shift_close', 'shifts_of_day',
                         'sales_of_day', 'income_summary', 'stock_report', 'product_sales',
                         'refund_sale', 'branch_list', 'save_branch', 'price_table', 'save_branch_prices',
-                        'branch_summary')
+                        'branch_summary', 'transfer_stock', 'branch_overview')
   loop
     execute format('revoke execute on function %s from public', f);
     if exists (select 1 from pg_roles where rolname = 'anon') then
@@ -3020,6 +3179,8 @@ begin
     grant execute on function price_table() to authenticated;
     grant execute on function save_branch_prices(jsonb) to authenticated;
     grant execute on function branch_summary(date, date) to authenticated;
+    grant execute on function transfer_stock(bigint, jsonb, text) to authenticated;
+    grant execute on function branch_overview(integer) to authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant usage on schema private to service_role;

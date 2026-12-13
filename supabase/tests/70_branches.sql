@@ -54,6 +54,10 @@ select tests.throws(format('select * from income_summary(current_date, current_d
   '%ไม่มีสิทธิ์ดูข้อมูลสาขานี้%', 'branch staff cannot see all branches together');
 select tests.throws('select branch_summary(current_date, current_date)', '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%',
   'branch staff cannot compare branches');
+select tests.throws('select branch_overview()', '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%',
+  'branch staff cannot see the branch cards');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :water),
+  '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'branch staff cannot take goods from the main branch');
 
 -- The main branch sets the branch's own price and sends it goods.
 :as_owner
@@ -63,7 +67,41 @@ select tests.eq((select price from list_products() where product_id = :water), 1
 :as_db
 select stock_quantity as main_water from branch_stock where branch_id = :main and product_id = :water \gset
 :as_staff
-select tests.eq(receive_stock(:water, 10, null, 'ส่งไปสาขาตลาด', :b2), 10.000, 'main-branch staff receive goods for another branch');
+-- v11: the main branch is the warehouse: goods for a branch leave its stock.
+select tests.throws(format('select receive_stock(%s, 10, null, null, %s)', :water, :b2), '%สาขาย่อยรับของจากสาขาหลักเท่านั้น%',
+  'goods cannot be received straight into another branch');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 100000}]')$q$, :b2, :water),
+  '%สาขาหลักมี%ไม่พอ%', 'sending more than the main branch has is refused');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :main, :water),
+  '%ไม่ใช่สาขาหลัก%', 'the main branch cannot send to itself');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}, {"product_id": %s, "quantity": 100000}]')$q$, :b2, :water, :coke),
+  '%ไม่พอ%', 'one short line stops the whole transfer');
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 10}]', :water)::jsonb, 'ส่งไปสาขาตลาด'), 1,
+  'main-branch staff send goods to another branch');
+:as_db
+select tests.eq(stock_quantity, :main_water - 10, 'what the branch gets leaves the main branch''s stock')
+from branch_stock where branch_id = :main and product_id = :water;
+select tests.eq(b.cost_price, m.cost_price, 'the branch takes the main branch''s cost for goods it had none of')
+from branch_stock b join branch_stock m on m.product_id = b.product_id and m.branch_id = :main
+where b.branch_id = :b2 and b.product_id = :water;
+select tests.eq((select count(*)::int from stock_movements where product_id = :water and reason in ('transfer_in', 'transfer_out')
+                 and change in (10, -10)), 2, 'the transfer is logged at both branches');
+select stock_quantity as main_water from branch_stock where branch_id = :main and product_id = :water \gset
+:as_owner
+select tests.eq((select m->>'other_branch_name' from jsonb_array_elements(list_moves(current_date - 1, current_date + 1, :water, null, 300, :b2)) m
+                 where m->>'reason' = 'transfer_in'), 'สาขาหลัก', 'the branch''s history says the goods came from the main branch');
+select tests.eq((select m->>'other_branch_name' from jsonb_array_elements(list_moves(current_date - 1, current_date + 1, :water)) m
+                 where m->>'reason' = 'transfer_out'), 'สาขาตลาด', 'the main branch''s history says where the goods went');
+select tests.eq((select transferred from stock_report(current_date, current_date, :b2) where product_id = :water), 10.000,
+  'the branch''s stock report shows the goods sent to it');
+select tests.eq((select transferred from stock_report(current_date, current_date, 0) where product_id = :water), 0.000,
+  'transfers cancel out when every branch is counted');
+select tests.eq((select closing - opening from stock_report(current_date, current_date, 0) where product_id = :water)
+                - (select received - sold - removed + adjusted from stock_report(current_date, current_date, 0) where product_id = :water),
+  0.000, 'the all-branch stock report still adds up');
+select tests.eq(jsonb_array_length(branch_overview(7)), 2, 'the owner gets a card for each branch');
+select tests.eq((select jsonb_array_length(o->'days') from jsonb_array_elements(branch_overview(7)) o limit 1), 7,
+  'each card has a day for every day asked');
 
 :as_nok
 select tests.eq((select price || '/' || stock_quantity from list_products() where product_id = :water), '12.00/10.000',

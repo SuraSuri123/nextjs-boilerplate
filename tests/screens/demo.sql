@@ -63,9 +63,10 @@ set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 select save_branch('{"name":"สาขาตลาด","receipt_address":"12 ตลาดสดเทศบาล","vat_registered":true,"tax_id":"0105555123450","branch_no":"00001"}') as demo_branch \gset
 select save_branch_prices(format('[{"product_id":%s,"branch_id":%s,"price":12}]',
   (select product_id from list_products(true) where name = 'น้ำดื่ม 600 มล.'), :demo_branch)::jsonb) = 1;
-select receive_stock_batch(jsonb_agg(jsonb_build_object('product_id', product_id, 'quantity', 24)), 'ส่งของไปสาขาตลาด',
-  :demo_branch) is not null
-from list_products(true) where name in ('น้ำดื่ม 600 มล.', 'โค้ก 325 มล.');
+-- v11: goods for the branch come out of the main branch (the warehouse)
+select transfer_stock(:demo_branch, jsonb_agg(jsonb_build_object('product_id', product_id,
+  'quantity', least(stock_quantity, 12))), 'ส่งของไปสาขาตลาด') is not null
+from list_products(true) where name in ('น้ำดื่ม 600 มล.', 'โค้ก 325 มล.') and stock_quantity >= 6;
 select checkout_sale(jsonb_build_object('branch_id', :demo_branch, 'pay', 'cash', 'receipt_no', 'MKT-00000' || n,
   'items', jsonb_build_array(jsonb_build_object('product_id', p.product_id, 'quantity', n + 1)))) is not null
 from generate_series(1, 2) n cross join list_products(true) p where p.name = 'น้ำดื่ม 600 มล.';

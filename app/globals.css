@@ -1,17 +1,24 @@
 @import "tailwindcss";
 
 /*
- * Look: a shop ledger, not a dashboard. White paper, dark ink, thin rules
- * between rows, one green for actions. No cards, no shadows, no pills,
- * no icons sitting in boxes, square corners everywhere.
+ * Look (v11): a calm grey workspace with white cards. Colour follows the
+ * 60-30-10 rule:
+ *   60  canvas grey + white surfaces (most of the screen, easy on the eyes)
+ *   30  navy (side menu, headings, secondary buttons)
+ *   10  green accent, only on things you can press or that are chosen
+ * Text never takes the accent colour unless it is a control.
  */
 @theme {
   /* System fonts only: nothing to download. Thai falls back to the phone's own Thai font. */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Thai", "Leelawadee UI", "Thonburi", sans-serif;
-  --color-ink: #17191c;
-  --color-line: #e3e3df;
-  --color-brand: #1f6b40;
-  --color-brand-soft: #eef4ef;
+  --color-canvas: #eef0f3;
+  --color-ink: #1b2330;
+  --color-navy: #243041;
+  --color-navy-soft: #e6eaf0;
+  --color-line: #dde1e7;
+  --color-brand: #1a7f45;
+  --color-brand-dark: #136335;
+  --color-brand-soft: #e7f4ec;
 }
 
 html {
@@ -20,7 +27,7 @@ html {
 }
 
 body {
-  @apply bg-white font-sans text-ink antialiased;
+  @apply bg-canvas font-sans text-ink antialiased;
 }
 
 /* Phones zoom into inputs under 16px; keep inputs at 16px. */
@@ -34,44 +41,65 @@ input[type="number"]::-webkit-outer-spin-button {
   margin: 0;
 }
 
+/* Everything you can press answers the finger and the keyboard. */
+button, a, select, summary {
+  transition: background-color 120ms, color 120ms, border-color 120ms, box-shadow 120ms, transform 80ms;
+}
+:where(button, a, select, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
 @utility field {
-  @apply w-full rounded-none border border-line bg-white px-3 py-2.5 outline-none focus:border-ink;
+  @apply w-full rounded-lg border border-line bg-white px-3 py-2.5 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20;
 }
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-none px-4 py-3 font-semibold disabled:opacity-40;
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-3 font-semibold disabled:pointer-events-none disabled:opacity-40;
 }
 
+/* The one main action on a screen: the 10% accent. */
 @utility btn-primary {
-  @apply btn bg-brand text-white active:bg-ink;
+  @apply btn bg-brand text-white shadow-sm hover:bg-brand-dark active:scale-[0.98];
 }
 
+/* Second actions: the 30% navy. */
 @utility btn-ghost {
-  @apply btn border border-ink text-ink active:bg-brand-soft;
+  @apply btn border border-navy/25 bg-white text-navy hover:border-navy hover:bg-navy-soft active:scale-[0.98];
 }
 
-/* A bare icon you can tap: no box, no background. */
+/* A bare icon you can tap. */
 @utility icon-btn {
-  @apply inline-flex items-center justify-center p-2 text-ink active:text-brand disabled:opacity-30;
+  @apply inline-flex items-center justify-center rounded-lg p-2 text-ink hover:bg-navy-soft active:text-brand disabled:opacity-30;
 }
 
-/* A list of rows: a rule above, rules between, a rule below. */
+/* A white card on the grey canvas. */
+@utility card {
+  @apply rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(16,24,40,0.05)];
+}
+
+/* A list of rows on a white surface: flush on phones, a card from 768px. */
 @utility rows {
-  @apply border-y border-line;
+  @apply border-y border-line bg-white md:rounded-xl md:border;
 }
 
-/* Text tabs used for filters: the chosen one is underlined. */
+/* Text tabs used for filters: the chosen one is underlined in the accent. */
 @utility tab {
-  @apply shrink-0 border-b-2 border-transparent px-1 py-1.5 text-sm text-slate-500;
+  @apply shrink-0 border-b-2 border-transparent px-1 py-1.5 text-sm text-slate-500 hover:text-ink;
 }
 
 @utility tab-on {
-  @apply border-ink font-semibold text-ink;
+  @apply border-brand font-semibold text-brand hover:text-brand;
 }
 
 /* Section label inside a list, e.g. a category name. */
 @utility group-label {
   @apply px-4 pb-1 pt-4 text-xs font-semibold tracking-wide text-slate-500;
+}
+
+/* Small chip, e.g. a filter or "main branch". */
+@utility chip {
+  @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold;
 }
 
 /* Printing a tax invoice: only the invoice, on plain paper. */

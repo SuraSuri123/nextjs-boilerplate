@@ -25,14 +25,14 @@ export default function StockTabs({ badge }: { badge?: number }) {
               key={href}
               href={href}
               className={`relative py-2.5 text-center text-sm font-semibold ${
-                active ? 'text-ink' : 'text-slate-500'
+                active ? 'text-brand' : 'text-slate-500 hover:text-ink'
               }`}
             >
               {label}
               {href === '/stock/buy' && !!badge && (
                 <span className="ml-1 text-xs font-bold text-amber-600">{badge}</span>
               )}
-              {active && <span className="absolute inset-x-3 bottom-0 h-0.5 bg-ink" />}
+              {active && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}
             </Link>
           );
         })}

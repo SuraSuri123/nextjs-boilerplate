@@ -9,6 +9,7 @@ import MoveRow from '@/components/MoveRow';
 import Sheet from '@/components/Sheet';
 import StockTabs from '@/components/StockTabs';
 import { useToast } from '@/components/Toast';
+import { useWarehouse } from '@/components/useWarehouse';
 import {
   adjustStock,
   archiveProduct,
@@ -62,6 +63,8 @@ export default function StockPage() {
   const [open, setOpen] = useState<Product | 'new' | 'batch' | 'rename' | null>(null);
   const toast = useToast();
   const showToast = toast.show;
+  const wh = useWarehouse();
+  const [sendOne, setSendOne] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -129,6 +132,7 @@ export default function StockPage() {
 
   const done = (text: string) => {
     setOpen(null);
+    setSendOne(null);
     toast.show(text);
     refresh();
     if (hidden !== null) loadHidden();
@@ -152,8 +156,13 @@ export default function StockPage() {
                 className="field"
               />
             </div>
-            <button onClick={() => setOpen('batch')} className="btn-ghost px-3">
-              รับเข้า
+            <button
+              onClick={() => setOpen('batch')}
+              disabled={!!wh.to && !wh.source}
+              className="btn-ghost px-3"
+              title={wh.to ? `ของจะถูกตัดจากสต็อก${wh.mainName}` : undefined}
+            >
+              {wh.to ? `เติมจาก${wh.mainName}` : 'รับเข้า'}
             </button>
             <button onClick={() => setOpen('new')} className="btn-primary px-3">
               เพิ่ม
@@ -281,10 +290,16 @@ export default function StockPage() {
           />
         </Sheet>
       )}
-      {open === 'batch' && (
+      {(open === 'batch' || sendOne !== null) && (
         <BatchReceive
           products={products}
-          onClose={() => setOpen(null)}
+          transferTo={wh.to ?? undefined}
+          source={wh.source ?? undefined}
+          initial={sendOne !== null ? [{ product_id: sendOne, quantity: 0 }] : []}
+          onClose={() => {
+            setOpen(null);
+            setSendOne(null);
+          }}
           onDone={done}
           onError={(m) => toast.show(m, 'error')}
         />
@@ -304,6 +319,15 @@ export default function StockPage() {
         <ProductSheet
           product={open}
           categories={categories}
+          warehouse={wh.to ? wh.mainName : null}
+          onSend={
+            wh.to && wh.source
+              ? () => {
+                  setSendOne(open.product_id);
+                  setOpen(null);
+                }
+              : undefined
+          }
           onClose={() => setOpen(null)}
           onDone={done}
           onError={(m) => toast.show(m, 'error')}
@@ -358,12 +382,17 @@ type Tab = 'receive' | 'remove' | 'count' | 'history' | 'edit';
 function ProductSheet({
   product: p,
   categories,
+  warehouse,
+  onSend,
   onClose,
   onDone,
   onError,
 }: {
   product: Product;
   categories: string[];
+  /** v11: at another branch, the name of the main branch goods come from */
+  warehouse: string | null;
+  onSend?: () => void;
   onClose: () => void;
   onDone: (msg: string) => void;
   onError: (msg: string) => void;
@@ -391,7 +420,7 @@ function ProductSheet({
 
   const tabs: { key: Tab; label: string }[] = p.is_active
     ? [
-        { key: 'receive', label: 'รับเข้า' },
+        { key: 'receive', label: warehouse ? 'เติมสต็อก' : 'รับเข้า' },
         { key: 'remove', label: 'เอาออก' },
         { key: 'count', label: 'นับ' },
         { key: 'history', label: 'ประวัติ' },
@@ -439,7 +468,18 @@ function ProductSheet({
         </div>
       )}
 
-      {tab === 'receive' && (
+      {tab === 'receive' && warehouse && (
+        <div className="space-y-3">
+          <p className="rounded-lg bg-navy-soft px-3 py-2 text-sm text-navy">
+            สาขานี้รับของจาก{warehouse}เท่านั้น ของที่เติมจะถูกตัดออกจากสต็อก{warehouse}
+          </p>
+          <button disabled={!onSend} onClick={onSend} className="btn-primary w-full">
+            เติมจาก{warehouse}
+          </button>
+        </div>
+      )}
+
+      {tab === 'receive' && !warehouse && (
         <div className="space-y-3">
           <label className="block text-sm text-slate-600">
             จำนวนที่รับเข้า ({unit})
@@ -467,7 +507,7 @@ function ProductSheet({
               <button
                 key={r}
                 onClick={() => setReason(r)}
-                className={`rounded-none py-2 text-sm ${
+                className={`rounded-lg py-2 text-sm ${
                   reason === r ? 'border-2 border-red-600 font-semibold text-red-700' : 'border border-line text-slate-600'
                 }`}
               >

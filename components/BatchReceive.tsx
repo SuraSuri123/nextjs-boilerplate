@@ -2,50 +2,64 @@
 
 import { useMemo, useState } from 'react';
 import Sheet from '@/components/Sheet';
-import { receiveStockBatch } from '@/lib/api';
+import { receiveStockBatch, transferStock } from '@/lib/api';
 import { UNIT_LABELS, baht, errorText, qty } from '@/lib/format';
 import type { Product } from '@/types/database';
 
 type Line = { product_id: number; quantity: string; cost: string };
 
-/** Receive many products in one go: one shopping trip or one delivery. */
+/**
+ * Receive many products in one go: one shopping trip or one delivery.
+ * v11, with transferTo: stock another branch from the main branch (the
+ * warehouse). Then `source` is the main branch's stock, `products` the
+ * branch's own, and no cost is asked: the goods keep the main branch's cost.
+ */
 export default function BatchReceive({
   products,
   initial = [],
+  transferTo,
+  source,
   onClose,
   onDone,
   onError,
 }: {
   products: Product[];
   initial?: { product_id: number; quantity: number }[];
+  transferTo?: { branch_id: number; name: string };
+  source?: Product[];
   onClose: () => void;
   onDone: (msg: string) => void;
   onError: (msg: string) => void;
 }) {
   const [lines, setLines] = useState<Line[]>(
-    initial.map((l) => ({ product_id: l.product_id, quantity: String(l.quantity), cost: '' }))
+    initial.map((l) => ({ product_id: l.product_id, quantity: l.quantity ? String(l.quantity) : '', cost: '' }))
   );
   const [search, setSearch] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const byId = useMemo(() => new Map(products.map((p) => [p.product_id, p])), [products]);
+  const fromMain = useMemo(() => new Map((source ?? []).map((p) => [p.product_id, p])), [source]);
+  const moving = !!transferTo;
+  const pickFrom = useMemo(() => (moving ? source ?? [] : products), [moving, source, products]);
+  const mainHas = (id: number) => fromMain.get(id)?.stock_quantity ?? 0;
 
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return [];
     const taken = new Set(lines.map((l) => l.product_id));
-    return products
+    return pickFrom
       .filter((p) => !taken.has(p.product_id))
       .filter((p) => p.name.toLowerCase().includes(q) || (p.sku ?? '').toLowerCase() === q)
       .slice(0, 6);
-  }, [search, products, lines]);
+  }, [search, pickFrom, lines]);
 
   const update = (i: number, patch: Partial<Line>) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   const valid = lines.filter((l) => parseFloat(l.quantity) > 0);
+  const short = moving ? valid.filter((l) => parseFloat(l.quantity) > mainHas(l.product_id)) : [];
   const total = valid.reduce((s, l) => {
-    const p = byId.get(l.product_id);
+    const p = moving ? fromMain.get(l.product_id) : byId.get(l.product_id);
     const c = l.cost === '' ? p?.cost_price ?? 0 : parseFloat(l.cost) || 0;
     return s + c * parseFloat(l.quantity);
   }, 0);
@@ -53,6 +67,15 @@ export default function BatchReceive({
   const save = async () => {
     setBusy(true);
     try {
+      if (transferTo) {
+        const n = await transferStock(
+          transferTo.branch_id,
+          valid.map((l) => ({ product_id: l.product_id, quantity: parseFloat(l.quantity) })),
+          note || null
+        );
+        onDone(`ส่ง ${n} รายการไป${transferTo.name}แล้ว สต็อกสาขาหลักลดลงตามจำนวน`);
+        return;
+      }
       const n = await receiveStockBatch(
         valid.map((l) => ({
           product_id: l.product_id,
@@ -71,14 +94,25 @@ export default function BatchReceive({
 
   return (
     <Sheet
-      title="รับของเข้าหลายรายการ"
+      title={transferTo ? `เติมสต็อก${transferTo.name}จากสาขาหลัก` : 'รับของเข้าหลายรายการ'}
       onClose={onClose}
       footer={
-        <button disabled={busy || valid.length === 0} onClick={save} className="btn-primary w-full">
-          {busy ? 'กำลังบันทึก…' : `รับเข้า ${valid.length} รายการ · ทุนรวม ${baht(total)}`}
+        <button disabled={busy || valid.length === 0 || short.length > 0} onClick={save} className="btn-primary w-full">
+          {busy
+            ? 'กำลังบันทึก…'
+            : short.length > 0
+              ? `สาขาหลักมีไม่พอ ${short.length} รายการ`
+              : transferTo
+                ? `ส่ง ${valid.length} รายการ · ทุนรวม ${baht(total)}`
+                : `รับเข้า ${valid.length} รายการ · ทุนรวม ${baht(total)}`}
         </button>
       }
     >
+      {transferTo && (
+        <p className="mb-3 rounded-lg bg-navy-soft px-3 py-2 text-sm text-navy">
+          ของที่ส่งจะถูกตัดออกจากสต็อกสาขาหลัก และเพิ่มให้{transferTo.name}ด้วยราคาทุนของสาขาหลัก
+        </p>
+      )}
       <div className="relative mb-3">
         <input
           type="search"
@@ -100,7 +134,8 @@ export default function BatchReceive({
                 >
                   <span className="truncate">{p.name}</span>
                   <span className="text-sm text-slate-500">
-                    เหลือ {qty(p.stock_quantity)} {UNIT_LABELS[p.unit]}
+                    {moving ? 'สาขาหลักมี ' : 'เหลือ '}
+                    {qty(p.stock_quantity)} {UNIT_LABELS[p.unit]}
                   </span>
                 </button>
               </li>
@@ -114,8 +149,9 @@ export default function BatchReceive({
       ) : (
         <ul className="rows -mx-5 divide-y divide-line">
           {lines.map((l, i) => {
-            const p = byId.get(l.product_id);
+            const p = byId.get(l.product_id) ?? fromMain.get(l.product_id);
             if (!p) return null;
+            const over = moving && parseFloat(l.quantity) > mainHas(l.product_id);
             const unit = UNIT_LABELS[p.unit];
             return (
               <li key={l.product_id} className="px-5 py-3">
@@ -123,7 +159,9 @@ export default function BatchReceive({
                   <div className="min-w-0">
                     <p className="truncate font-medium">{p.name}</p>
                     <p className="text-xs text-slate-500">
-                      เหลือ {qty(p.stock_quantity)} {unit} · ทุนเดิม {baht(p.cost_price)}
+                      {moving
+                        ? `สาขาหลักมี ${qty(mainHas(l.product_id))} · ที่สาขานี้ ${qty(byId.get(l.product_id)?.stock_quantity ?? 0)} ${unit}`
+                        : `เหลือ ${qty(p.stock_quantity)} ${unit} · ทุนเดิม ${baht(p.cost_price)}`}
                     </p>
                   </div>
                   <button
@@ -133,18 +171,19 @@ export default function BatchReceive({
                     ลบ
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="text-xs text-slate-600">
-                    จำนวน ({unit})
+                <div className={`grid gap-2 ${moving ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                  <label className={`text-xs ${over ? 'text-red-700' : 'text-slate-600'}`}>
+                    จำนวน ({unit}){over ? ' · เกินที่สาขาหลักมี' : ''}
                     <input
                       inputMode="decimal"
                       type="number"
                       min="0"
                       value={l.quantity}
                       onChange={(e) => update(i, { quantity: e.target.value })}
-                      className="field mt-1"
+                      className={`field mt-1 ${over ? 'border-red-500' : ''}`}
                     />
                   </label>
+                  {!moving && (
                   <label className="text-xs text-slate-600">
                     ทุนใหม่/{unit} (ไม่บังคับ)
                     <input
@@ -158,6 +197,7 @@ export default function BatchReceive({
                       className="field mt-1"
                     />
                   </label>
+                  )}
                 </div>
               </li>
             );
@@ -167,7 +207,7 @@ export default function BatchReceive({
       <input
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        placeholder="หมายเหตุ เช่น ซื้อจากแม็คโคร"
+        placeholder={moving ? 'หมายเหตุ เช่น รอบส่งเช้า' : 'หมายเหตุ เช่น ซื้อจากแม็คโคร'}
         className="field mt-3"
       />
     </Sheet>

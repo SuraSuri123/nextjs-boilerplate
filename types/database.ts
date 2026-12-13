@@ -188,7 +188,19 @@ export interface ProductInput {
   vat_exempt?: boolean;
 }
 
-export type MoveReason = 'sale' | 'void' | 'refund' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
+export type MoveReason =
+  | 'sale'
+  | 'void'
+  | 'refund'
+  | 'receive'
+  | 'adjust'
+  | 'create'
+  | 'waste'
+  | 'use'
+  | 'lost'
+  | 'return'
+  | 'transfer_in'
+  | 'transfer_out';
 export type RemoveReason = 'waste' | 'use' | 'lost' | 'return';
 
 export interface StockMove {
@@ -203,6 +215,7 @@ export interface StockMove {
   created_at: string;
   products?: { name: string; unit: ProductUnit } | null;
   created_by_name?: string | null;
+  other_branch_name?: string | null; // v11: transfers name the other branch
 }
 
 export interface ReceiveLine {
@@ -226,6 +239,7 @@ export interface StockReportRow {
   removed_value: number;
   adjusted: number;
   closing: number;
+  transferred: number; // v11: + from the main branch, - sent to other branches
 }
 
 export interface ProductSalesRow {
@@ -358,4 +372,17 @@ export interface StaffMember extends StaffPerms {
   last_sign_in_at: string | null;
   branch_id?: number;
   branch_name?: string;
+}
+
+/** One branch card (branch_overview, v11). */
+export interface BranchCard {
+  branch_id: number;
+  name: string;
+  is_main: boolean;
+  is_active: boolean;
+  staff: number | null;
+  today: { bills: number; revenue: number; profit: number };
+  month: { bills: number; revenue: number; profit: number };
+  days: { day: string; revenue: number }[];
+  stock: { products: number; low: number; out: number; value: number };
 }

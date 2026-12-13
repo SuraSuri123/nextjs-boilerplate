@@ -10,6 +10,7 @@ import type { StockReportRow } from '@/types/database';
 const COLS: { key: keyof StockReportRow; label: string }[] = [
   { key: 'opening', label: 'ต้นงวด' },
   { key: 'received', label: 'รับเข้า' },
+  { key: 'transferred', label: 'โอน' },
   { key: 'sold', label: 'ขาย' },
   { key: 'removed', label: 'เอาออก' },
   { key: 'adjusted', label: 'ปรับ' },
@@ -52,7 +53,7 @@ export default function StockReportPage() {
   }, [rows]);
 
   const shown = (rows ?? []).filter(
-    (r) => !onlyMoved || r.received || r.sold || r.removed || r.adjusted
+    (r) => !onlyMoved || r.received || r.transferred || r.sold || r.removed || r.adjusted
   );
 
   return (
@@ -116,7 +117,7 @@ export default function StockReportPage() {
               <p className="py-8 text-center text-slate-500">ไม่มีความเคลื่อนไหวในเดือนนี้</p>
             ) : (
               <ul className="rows -mx-4 divide-y divide-line">
-                <li className="grid grid-cols-6 px-3 py-1.5 text-center text-[11px] font-semibold text-slate-500">
+                <li className="grid grid-cols-7 px-3 py-1.5 text-center text-[11px] font-semibold text-slate-500">
                   {COLS.map((c) => (
                     <span key={c.key}>{c.label}</span>
                   ))}
@@ -133,12 +134,14 @@ export default function StockReportPage() {
                           ({UNIT_LABELS[r.unit]}){r.is_active ? '' : ' · เลิกขาย'}
                         </span>
                       </p>
-                      <div className="mt-0.5 grid grid-cols-6 text-center text-sm tabular-nums">
+                      <div className="mt-0.5 grid grid-cols-7 text-center text-sm tabular-nums">
                         {COLS.map((c) => {
                           const v = Number(r[c.key]);
                           const tone =
-                            c.key === 'received' && v
+                            (c.key === 'received' || (c.key === 'transferred' && v > 0)) && v
                               ? 'text-brand'
+                              : c.key === 'transferred' && v < 0
+                                ? 'text-amber-700'
                               : (c.key === 'sold' || c.key === 'removed') && v
                                 ? 'text-red-600'
                                 : c.key === 'closing'
@@ -148,7 +151,7 @@ export default function StockReportPage() {
                                     : 'text-slate-300';
                           return (
                             <span key={c.key} className={tone}>
-                              {c.key === 'adjusted' && v > 0 ? '+' : ''}
+                              {(c.key === 'adjusted' || c.key === 'transferred') && v > 0 ? '+' : ''}
                               {qty(v)}
                             </span>
                           );

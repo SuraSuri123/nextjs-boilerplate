@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import BatchReceive from '@/components/BatchReceive';
 import StockTabs from '@/components/StockTabs';
+import { useWarehouse } from '@/components/useWarehouse';
 import { useToast } from '@/components/Toast';
 import { cachedProducts, listProducts } from '@/lib/api';
 import { UNIT_LABELS, baht, errorText, isLow, isOut, qty } from '@/lib/format';
@@ -15,6 +16,7 @@ const suggest = (p: Product) => {
 };
 
 export default function BuyPage() {
+  const wh = useWarehouse();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [amounts, setAmounts] = useState<Record<number, string>>({});
@@ -146,8 +148,12 @@ export default function BuyPage() {
               <button disabled={chosen.length === 0} onClick={share} className="btn-ghost">
                 ส่ง/คัดลอก
               </button>
-              <button disabled={chosen.length === 0} onClick={() => setReceiving(true)} className="btn-primary">
-                ซื้อมาแล้ว
+              <button
+                disabled={chosen.length === 0 || (!!wh.to && !wh.source)}
+                onClick={() => setReceiving(true)}
+                className="btn-primary"
+              >
+                {wh.to ? `เติมจาก${wh.mainName}` : 'ซื้อมาแล้ว'}
               </button>
             </div>
           </div>
@@ -157,6 +163,8 @@ export default function BuyPage() {
       {receiving && (
         <BatchReceive
           products={products}
+          transferTo={wh.to ?? undefined}
+          source={wh.source ?? undefined}
           initial={chosen.map((p) => ({ product_id: p.product_id, quantity: amountOf(p) }))}
           onClose={() => setReceiving(false)}
           onDone={(m) => {

@@ -19,7 +19,7 @@ const SIZES = [
   { name: 'tablet-landscape', width: 1024, height: 768 },
   { name: 'desktop', width: 1280, height: 800 },
 ];
-const WEB_PAGES = ['/stock', '/stock/moves', '/stock/buy', '/stock/report', '/summary', '/users', '/branches', '/branches/prices'];
+const WEB_PAGES = ['/stock', '/stock/moves', '/stock/buy', '/stock/report', '/summary', '/users', '/branches', '/branches/1', '/branches/2', '/branches/prices'];
 
 const problems = [];
 const warnings = [];
@@ -83,6 +83,16 @@ if (WEB) {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (wide > 1) warnings.push(`web ${size.name} ${path}: ${wide}px wider than the screen`);
     }
+    // v11: a branch's stock and the sheet that stocks it from the main branch.
+    await page.goto(WEB + '/branches/2');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: 'สต็อก', exact: true }).click();
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: 'เติม', exact: true }).first().click();
+    await page.locator('[role=dialog] input[type=number]').first().fill('2');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${out}/web-${size.name}-branch-transfer.png` });
+    await page.getByRole('button', { name: 'ปิด' }).first().click();
     // VAT (v8): the month's output tax, and a full tax invoice ready to print.
     await page.goto(WEB + '/summary');
     await page.waitForLoadState('networkidle');
