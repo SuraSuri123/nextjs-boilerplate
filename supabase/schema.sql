@@ -1543,7 +1543,20 @@ end $$;
 -- line leaves the main branch's stock (never below zero) and arrives at
 -- p_to at the main branch's cost. All or nothing.
 -- p_items: [{"product_id": 1, "quantity": 12}, ...]
-create or replace function transfer_stock(p_to bigint, p_items jsonb, p_note text default null)
+-- p_client_id: made once by the screen; sending the same one again (a lost
+-- answer on a weak connection) moves nothing twice and returns the first count.
+create table if not exists stock_transfers (
+  client_id  uuid primary key,
+  store_id   bigint not null references stores (store_id),
+  to_branch  bigint not null references branches (branch_id),
+  lines      integer not null,
+  created_by uuid,
+  created_at timestamptz not null default now()
+);
+alter table stock_transfers enable row level security;
+
+drop function if exists transfer_stock(bigint, jsonb, text);
+create or replace function transfer_stock(p_to bigint, p_items jsonb, p_note text default null, p_client_id uuid default null)
 returns integer
 language plpgsql security definer set search_path = public as $$
 declare
@@ -1553,12 +1566,22 @@ declare
   v_note  text := private.clean(p_note, 300, 'หมายเหตุ');
   v_item  record;
   v_from  branch_stock%rowtype;
+  v_to    branch_stock%rowtype;
+  v_prod  products%rowtype;
   v_qty   numeric;
   v_left  numeric;
   v_got   numeric;
-  v_name  text;
   v_count integer := 0;
+  v_done  integer;
 begin
+  if p_client_id is not null then
+    -- one at a time per id, so a quick double press waits for the first
+    perform pg_advisory_xact_lock(hashtext('transfer'), hashtext(p_client_id::text));
+    select lines into v_done from stock_transfers where client_id = p_client_id and store_id = v_me.store_id;
+    if found then
+      return v_done;
+    end if;
+  end if;
   select branch_id into v_main from branches where store_id = v_me.store_id and is_main;
   select * into v_dest from branches where branch_id = p_to and store_id = v_me.store_id;
   if not found then
@@ -1576,21 +1599,35 @@ begin
   if jsonb_array_length(p_items) > 300 then
     raise exception 'รายการมากเกินไป';
   end if;
+  -- every line on its own must be a real amount (no minus lines netted away)
+  perform private.check_qty(case when round((e->>'quantity')::numeric, 3) > 0 then (e->>'quantity')::numeric else 0 end)
+  from jsonb_array_elements(p_items) e;
   for v_item in
-    select (e->>'product_id')::bigint as product_id, sum((e->>'quantity')::numeric) as quantity
+    select (e->>'product_id')::bigint as product_id, sum(round((e->>'quantity')::numeric, 3)) as quantity
     from jsonb_array_elements(p_items) e
     group by 1
     order by 1   -- same order every time, so two transfers never deadlock
   loop
     v_qty := private.check_qty(v_item.quantity);
-    select * into v_from from branch_stock
-    where product_id = v_item.product_id and branch_id = v_main and store_id = v_me.store_id for update;
+    select * into v_prod from products where product_id = v_item.product_id and store_id = v_me.store_id;
     if not found then
       raise exception 'ไม่พบสินค้า';
     end if;
-    select name into v_name from products where product_id = v_item.product_id;
+    if not v_prod.is_active or not v_prod.track_stock then
+      raise exception '% ไม่ได้นับสต็อก ส่งไม่ได้', v_prod.name;
+    end if;
+    select * into v_from from branch_stock
+    where product_id = v_item.product_id and branch_id = v_main for update;
+    select * into v_to from branch_stock
+    where product_id = v_item.product_id and branch_id = p_to for update;
+    if v_from.product_id is null or v_to.product_id is null then
+      raise exception 'ไม่พบสินค้า';
+    end if;
+    if not v_to.is_sold then
+      raise exception '% ไม่ได้ขายที่ % เปิดขายก่อนที่หน้าราคาแต่ละสาขา', v_prod.name, v_dest.name;
+    end if;
     if v_from.stock_quantity < v_qty then
-      raise exception '% ที่สาขาหลักเหลือไม่พอ (เหลือ %)', v_name, v_from.stock_quantity;
+      raise exception '% ที่สาขาหลักเหลือไม่พอ (เหลือ %)', v_prod.name, v_from.stock_quantity;
     end if;
     update branch_stock set stock_quantity = stock_quantity - v_qty, updated_at = now()
     where product_id = v_item.product_id and branch_id = v_main
@@ -1605,6 +1642,10 @@ begin
             concat_ws(' · ', 'รับจากสาขาหลัก', v_note), v_got, v_from.cost_price, v_me.user_id);
     v_count := v_count + 1;
   end loop;
+  if p_client_id is not null then
+    insert into stock_transfers (client_id, store_id, to_branch, lines, created_by)
+    values (p_client_id, v_me.store_id, p_to, v_count, v_me.user_id);
+  end if;
   return v_count;
 end $$;
 
@@ -3107,7 +3148,7 @@ begin
     grant execute on function price_table() to authenticated;
     grant execute on function save_branch_prices(jsonb) to authenticated;
     grant execute on function branch_summary(date, date) to authenticated;
-    grant execute on function transfer_stock(bigint, jsonb, text) to authenticated;
+    grant execute on function transfer_stock(bigint, jsonb, text, uuid) to authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant usage on schema private to service_role;

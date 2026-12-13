@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Sheet from '@/components/Sheet';
-import { branchProducts, transferStock } from '@/lib/api';
+import { priceTable, transferStock } from '@/lib/api';
 import { UNIT_LABELS, errorText, qty } from '@/lib/format';
-import type { Branch, Product } from '@/types/database';
+import type { Branch, PriceRow } from '@/types/database';
 
 /**
  * v11: the main branch is the store room. Filling up another branch sends
@@ -26,8 +26,11 @@ export default function TransferSheet({
   const main = branches.find((b) => b.is_main) ?? null;
   const targets = branches.filter((b) => !b.is_main && b.is_active);
   const [to, setTo] = useState<number | null>(firstTo ?? targets[0]?.branch_id ?? null);
-  const [from, setFrom] = useState<Product[] | null>(null);
-  const [there, setThere] = useState<Map<number, number>>(new Map());
+  // every product the shop counts, with its stock at each branch (the main
+  // branch is the store room, so it may hold goods it does not sell itself)
+  const [table, setTable] = useState<PriceRow[] | null>(null);
+  // made once per sheet: pressing send again after a lost answer moves nothing twice
+  const [clientId] = useState(() => crypto.randomUUID());
   const [amounts, setAmounts] = useState<Record<number, string>>({});
   const [find, setFind] = useState('');
   const [note, setNote] = useState('');
@@ -35,38 +38,38 @@ export default function TransferSheet({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!main) return;
     let live = true;
-    branchProducts(main.branch_id)
-      .then((p) => live && setFrom(p.filter((x) => x.track_stock !== false)))
+    priceTable()
+      .then((rows) => live && setTable(rows.filter((r) => r.is_active && r.track_stock)))
       .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
-  }, [main]);
+  }, []);
 
-  useEffect(() => {
-    if (!to) return;
-    let live = true;
-    branchProducts(to)
-      .then((p) => live && setThere(new Map(p.map((x) => [x.product_id, x.stock_quantity]))))
-      .catch(() => live && setThere(new Map()));
-    return () => {
-      live = false;
-    };
-  }, [to]);
+  type Line = { product_id: number; name: string; category: string; unit: PriceRow['unit']; main: number; there: number };
+  const from = useMemo<Line[] | null>(() => {
+    if (!table || !main) return null;
+    return table.flatMap((r) => {
+      const m = r.branches.find((b) => b.branch_id === main.branch_id);
+      const d = r.branches.find((b) => b.branch_id === to);
+      // only what the branch sells, and what the store room has or had
+      if (!m || !d || !d.is_sold) return [];
+      return [{ product_id: r.product_id, name: r.name, category: r.category, unit: r.unit, main: m.stock_quantity, there: d.stock_quantity }];
+    });
+  }, [table, main, to]);
 
   const shown = useMemo(() => {
     const q = find.trim().toLowerCase();
     return (from ?? []).filter(
-      (p) => !q || p.name.toLowerCase().includes(q) || (p.barcode ?? '').includes(q) || p.category.toLowerCase().includes(q)
+      (p) => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q)
     );
   }, [from, find]);
 
   const lines = Object.entries(amounts)
     .map(([id, v]) => ({ product_id: Number(id), quantity: Number(v) }))
     .filter((l) => Number.isFinite(l.quantity) && l.quantity > 0);
-  const over = lines.find((l) => l.quantity > (from?.find((p) => p.product_id === l.product_id)?.stock_quantity ?? 0));
+  const over = lines.find((l) => l.quantity > (from?.find((p) => p.product_id === l.product_id)?.main ?? 0));
   const dest = targets.find((b) => b.branch_id === to);
 
   const send = async () => {
@@ -78,7 +81,7 @@ export default function TransferSheet({
     }
     setBusy(true);
     try {
-      const n = await transferStock(to, lines, note.trim() || null);
+      const n = await transferStock(to, lines, note.trim() || null, clientId);
       onDone(`ส่ง ${n} รายการไป ${dest.name} แล้ว`);
     } catch (e) {
       onError(errorText(e));
@@ -110,7 +113,10 @@ export default function TransferSheet({
                 role="radio"
                 aria-checked={to === b.branch_id}
                 className={`seg ${to === b.branch_id ? 'seg-on' : ''}`}
-                onClick={() => setTo(b.branch_id)}
+                onClick={() => {
+                  setTo(b.branch_id);
+                  setAmounts({});
+                }}
               >
                 {b.name}
               </button>
@@ -118,7 +124,7 @@ export default function TransferSheet({
           </div>
           <input
             className="field mb-2"
-            placeholder="ค้นหาสินค้า ชื่อ หมวด หรือบาร์โค้ด"
+            placeholder="ค้นหาสินค้า ชื่อ หรือหมวด"
             value={find}
             onChange={(e) => setFind(e.target.value)}
           />
@@ -135,7 +141,7 @@ export default function TransferSheet({
               {shown.map((p) => {
                 const v = amounts[p.product_id] ?? '';
                 const n = Number(v) || 0;
-                const short = n > p.stock_quantity;
+                const short = n > p.main;
                 return (
                   <li key={p.product_id} className={`flex items-center gap-3 px-3 py-2 ${n > 0 ? 'bg-brand-soft' : ''}`}>
                     <div className="min-w-0 flex-1">
@@ -143,11 +149,11 @@ export default function TransferSheet({
                       <p className="text-xs text-slate-500">{UNIT_LABELS[p.unit]}</p>
                     </div>
                     <p className="w-24 text-right text-sm tabular-nums">
-                      <span className={p.stock_quantity - n < 0 ? 'font-semibold text-red-600' : ''}>
-                        {qty(p.stock_quantity - n)}
+                      <span className={p.main - n < 0 ? 'font-semibold text-red-600' : ''}>
+                        {qty(p.main - n)}
                       </span>
                       <span className="text-slate-400"> → </span>
-                      <span className={n > 0 ? 'font-semibold text-brand' : ''}>{qty((there.get(p.product_id) ?? 0) + n)}</span>
+                      <span className={n > 0 ? 'font-semibold text-brand' : ''}>{qty(p.there + n)}</span>
                     </p>
                     <input
                       className={`field w-20 px-2 py-1.5 text-right ${short ? 'border-red-500' : ''}`}

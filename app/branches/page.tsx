@@ -68,7 +68,7 @@ export default function BranchesPage() {
         <div className="flex flex-wrap items-end justify-between gap-3 pb-4 pt-5">
           <div>
             <h1 className="text-xl font-bold">สาขา</h1>
-            <p className="text-sm text-slate-500">สาขาหลักเป็นทั้งหน้าร้านและคลังสินค้าของทุกสาขา</p>
+            <p className="text-sm text-slate-600">สาขาหลักเป็นทั้งหน้าร้านและคลังสินค้าของทุกสาขา</p>
           </div>
           <div className="flex gap-2">
             {open.length > 1 && (
@@ -109,7 +109,7 @@ export default function BranchesPage() {
           </ul>
         )}
 
-        <p className="pt-4 text-sm text-slate-500">
+        <p className="pt-4 text-sm text-slate-600">
           สาขาใหม่ได้สินค้าทุกตัวในราคาเดียวกับสาขาหลัก และเริ่มที่สต็อก 0 · เติมสต็อกให้สาขาอื่น
           สต็อกของสาขาหลักจะลดลงเท่ากัน · พนักงานแต่ละคนอยู่ได้สาขาเดียว ตั้งได้ที่แท็บผู้ใช้
         </p>

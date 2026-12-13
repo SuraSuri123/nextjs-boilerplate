@@ -518,6 +518,13 @@ export async function branchProductSales(branchId: number, from: string, to: str
 }
 
 /** The main branch sends goods to another branch: main's stock goes down, the branch's up. */
-export function transferStock(toBranch: number, items: { product_id: number; quantity: number }[], note: string | null) {
-  return unwrap<number>(db().rpc('transfer_stock', { p_to: toBranch, p_items: items, p_note: note }));
+export function transferStock(
+  toBranch: number,
+  items: { product_id: number; quantity: number }[],
+  note: string | null,
+  clientId: string
+) {
+  return unwrap<number>(
+    db().rpc('transfer_stock', { p_to: toBranch, p_items: items, p_note: note, p_client_id: clientId })
+  );
 }

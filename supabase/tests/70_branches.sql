@@ -262,6 +262,49 @@ select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "qu
 select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 0}]')$q$, :b2, :water),
   '%', 'cannot send nothing');
 select tests.throws(format($q$select transfer_stock(%s, '[]')$q$, :b2), '%ไม่มีรายการ%', 'cannot send an empty list');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 5}, {"product_id": %s, "quantity": -3}]')$q$, :b2, :water, :water),
+  '%มากกว่า 0%', 'a minus line is refused, not netted away');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 0.0004}]')$q$, :b2, :water),
+  '%มากกว่า 0%', 'an amount that rounds to nothing is refused');
+-- the same send twice (answer lost on a weak connection) moves goods once
+:as_db
+select stock_quantity as tw_main2 from branch_stock where branch_id = :main and product_id = :water \gset
+:as_owner
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 1}]', :water)::jsonb, null,
+  'c0000000-0000-0000-0000-000000000001'), 1, 'a send with an id goes through');
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 1}]', :water)::jsonb, null,
+  'c0000000-0000-0000-0000-000000000001'), 1, 'the same send again answers the same');
+:as_db
+select tests.eq((select stock_quantity from branch_stock where branch_id = :main and product_id = :water), :tw_main2 - 1,
+  'the same send again moves nothing twice');
+-- a product switched off at the branch cannot be sent there (it would vanish from its screens)
+update branch_stock set is_sold = false where branch_id = :b2 and product_id = :coke;
+:as_owner
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :coke),
+  '%ไม่ได้ขายที่%', 'cannot send what the branch does not sell');
+:as_db
+update branch_stock set is_sold = true where branch_id = :b2 and product_id = :coke;
+update products set track_stock = false where product_id = :coffee;
+:as_owner
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :coffee),
+  '%ไม่ได้นับสต็อก%', 'cannot send a product whose stock is not counted');
+:as_db
+update products set track_stock = true where product_id = :coffee;
+-- a closed branch gets nothing
+:as_owner
+select save_branch(jsonb_build_object('branch_id', :b2, 'is_active', false)) = :b2;
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :water),
+  '%ปิดอยู่%', 'cannot send to a closed branch');
+select save_branch(jsonb_build_object('branch_id', :b2, 'is_active', true)) = :b2;
+-- main-branch staff without the goods-in switch cannot send
+:as_db
+update staff set can_receive = false where user_id = '00000000-0000-0000-0000-00000000000b';
+:as_staff
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :water),
+  '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'main-branch staff without goods-in cannot send');
+:as_db
+update staff set can_receive = true where user_id = '00000000-0000-0000-0000-00000000000b';
+:as_owner
 select tests.ok((select (b->>'stock_value')::numeric >= 0 and (b->>'products')::int > 0
                  from jsonb_array_elements(branch_summary(current_date, current_date)) b where (b->>'branch_id')::bigint = :b2),
   'branch cards show what each branch holds');
