@@ -188,7 +188,9 @@ export interface ProductInput {
   vat_exempt?: boolean;
 }
 
-export type MoveReason = 'sale' | 'void' | 'refund' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return';
+export type MoveReason =
+  | 'sale' | 'void' | 'refund' | 'receive' | 'adjust' | 'create' | 'waste' | 'use' | 'lost' | 'return'
+  | 'transfer_out' | 'transfer_in'; // v11: main branch sends goods to another branch
 export type RemoveReason = 'waste' | 'use' | 'lost' | 'return';
 
 export interface StockMove {
@@ -226,6 +228,7 @@ export interface StockReportRow {
   removed_value: number;
   adjusted: number;
   closing: number;
+  transferred: number; // v11: + arrived from / − sent from the main branch
 }
 
 export interface ProductSalesRow {
@@ -332,6 +335,11 @@ export interface BranchTotals {
   cash: number;
   transfer: number;
   refunds: number;
+  // v11: what the branch holds right now (products it sells and counts)
+  products?: number;
+  stock_value?: number;
+  low_items?: number;
+  out_items?: number;
 }
 
 /** What the shop's receipts say (v6). */

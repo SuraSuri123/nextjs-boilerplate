@@ -76,6 +76,8 @@ export const MOVE_LABELS: Record<MoveReason, string> = {
   use: 'ใช้เอง',
   lost: 'สูญหาย',
   return: 'คืนผู้ขาย',
+  transfer_out: 'ส่งไปสาขา',
+  transfer_in: 'รับจากสาขาหลัก',
 };
 
 export const REMOVE_REASONS: RemoveReason[] = ['waste', 'use', 'lost', 'return'];

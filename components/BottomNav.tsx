@@ -24,7 +24,7 @@ export default function BottomNav() {
               key={href}
               href={href}
               className={`flex items-center justify-center border-t-2 text-[15px] ${
-                active ? 'border-brand font-bold text-brand' : 'border-transparent font-medium text-slate-500'
+                active ? 'border-brand bg-brand-soft font-bold text-brand' : 'border-transparent font-medium text-slate-500 hover:text-brand'
               }`}
             >
               {label}
@@ -53,7 +53,7 @@ export function SideNav({ shop, owner }: { shop: string; owner: string }) {
               key={href}
               href={href}
               className={`border-l-2 px-5 py-3 text-[15px] ${
-                active ? 'border-brand font-bold text-brand' : 'border-transparent font-medium text-slate-600'
+                active ? 'border-brand bg-brand-soft font-bold text-brand' : 'border-transparent font-medium text-slate-600 hover:bg-canvas hover:text-brand'
               }`}
             >
               {label}

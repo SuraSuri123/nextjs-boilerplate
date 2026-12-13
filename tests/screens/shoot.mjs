@@ -103,6 +103,34 @@ if (WEB) {
     const wideAll = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wideAll > 1) warnings.push(`web ${size.name} /summary all branches: ${wideAll}px wider than the screen`);
     await page.evaluate(() => localStorage.removeItem('branch_report_v1'));
+    // v11: each branch's own page (opened from its block), and filling a branch up from the main one.
+    await page.goto(WEB + '/branches');
+    await page.waitForLoadState('networkidle');
+    const blocks = await page.locator('main a[href^="/branches/"]').evaluateAll((as) =>
+      as.map((a) => a.getAttribute('href')).filter((h) => /^\/branches\/\d+$/.test(h)),
+    );
+    if (blocks.length < 2) problems.push(`web ${size.name} /branches: ${blocks.length} branch blocks, want 2`);
+    for (const [i, href] of blocks.slice(0, 2).entries()) {
+      await page.goto(WEB + href);
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${out}/web-${size.name}-branch-${i + 1}.png`, fullPage: true });
+      const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (w > 1) warnings.push(`web ${size.name} ${href}: ${w}px wider than the screen`);
+      if (i === 1) {
+        await page.getByRole('button', { name: 'บิลขาย' }).click();
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${out}/web-${size.name}-branch-2-bills.png`, fullPage: true });
+        await page.getByRole('button', { name: 'สต็อก', exact: true }).click();
+        await page.getByRole('button', { name: 'เติมสต็อกจากสาขาหลัก' }).click();
+        await page.waitForLoadState('networkidle');
+        await page.locator('input[inputmode="decimal"]').nth(2).fill('2');
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${out}/web-${size.name}-branch-2-transfer.png` });
+        await page.getByRole('button', { name: 'ปิด' }).first().click();
+      }
+    }
     reached();
     await ctx.close();
   }

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useProfile } from '@/components/AuthGate';
 import BranchPicker from '@/components/BranchPicker';
@@ -71,7 +72,7 @@ export default function SummaryPage() {
               key={m}
               onClick={() => setMode(m)}
               className={`-mb-px flex-1 border-b-2 py-2.5 text-sm font-semibold ${
-                mode === m ? 'border-ink text-ink' : 'border-transparent text-slate-500'
+                mode === m ? 'border-brand text-ink' : 'border-transparent text-slate-500 hover:text-brand'
               }`}
             >
               {label}
@@ -538,43 +539,29 @@ function BranchCompare({ from, to }: { from: string; to: string }) {
   const best = Math.max(1, ...rows.map((r) => r.revenue));
   return (
     <section className="pt-3">
-      <h2 className="mb-1 font-semibold">แยกตามสาขา</h2>
-      <div className="-mx-4 overflow-x-auto">
-        <table className="rows w-full text-sm tabular-nums">
-          <thead className="text-left text-xs text-slate-500">
-            <tr>
-              <th className="px-4 py-2 font-semibold">สาขา</th>
-              <th className="px-2 py-2 text-right font-semibold">บิล</th>
-              <th className="px-2 py-2 text-right font-semibold">ยอดขาย</th>
-              <th className="py-2 pl-2 pr-4 text-right font-semibold sm:pr-2">กำไร</th>
-              <th className="hidden px-2 py-2 text-right font-semibold sm:table-cell">เงินสด</th>
-              <th className="hidden px-4 py-2 text-right font-semibold sm:table-cell">โอน</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line border-t border-line">
-            {rows.map((r) => (
-              <tr key={r.branch_id} className={r.is_active ? '' : 'text-slate-400'}>
-                <td className="px-4 py-2">
-                  <p className="font-medium">
-                    {r.name}
-                    {!r.is_active && ' (ปิดแล้ว)'}
-                  </p>
-                  <div className="mt-1 h-1.5 bg-slate-100">
-                    <div className="h-full bg-brand" style={{ width: `${(Math.max(0, r.revenue) / best) * 100}%` }} />
-                  </div>
-                </td>
-                <td className="px-2 py-2 text-right">{r.bills}</td>
-                <td className="px-2 py-2 text-right font-semibold">{baht(r.revenue)}</td>
-                <td className={`py-2 pl-2 pr-4 text-right sm:pr-2 ${r.profit < 0 ? 'text-red-600' : ''}`}>
-                  {baht(r.profit)}
-                </td>
-                <td className="hidden px-2 py-2 text-right sm:table-cell">{baht(r.cash)}</td>
-                <td className="hidden px-4 py-2 text-right sm:table-cell">{baht(r.transfer)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <h2 className="mb-2 font-semibold">แยกตามสาขา</h2>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {rows.map((r) => (
+          <li key={r.branch_id}>
+            <Link href={`/branches/${r.branch_id}`} className={`card-link p-3 ${r.is_active ? '' : 'opacity-60'}`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="truncate font-semibold">
+                  {r.name}
+                  {!r.is_active && ' (ปิดแล้ว)'}
+                </p>
+                <p className="shrink-0 text-lg font-bold tabular-nums">{baht(r.revenue)}</p>
+              </div>
+              <div className="mt-1.5 h-1.5 bg-canvas">
+                <div className="h-full bg-brand" style={{ width: `${(Math.max(0, r.revenue) / best) * 100}%` }} />
+              </div>
+              <p className="mt-1.5 text-sm text-slate-500 tabular-nums">
+                {r.bills} บิล · กำไร <span className={r.profit < 0 ? 'text-red-600' : 'text-ink'}>{baht(r.profit)}</span> · เงินสด{' '}
+                {baht(r.cash)} · โอน {baht(r.transfer)}
+              </p>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

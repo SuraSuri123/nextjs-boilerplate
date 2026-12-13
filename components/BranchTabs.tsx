@@ -19,10 +19,10 @@ export default function BranchTabs() {
           <Link
             key={href}
             href={href}
-            className={`relative py-2.5 text-center text-sm font-semibold ${active ? 'text-ink' : 'text-slate-500'}`}
+            className={`relative py-2.5 text-center text-sm font-semibold ${active ? 'text-ink' : 'text-slate-500 hover:text-brand'}`}
           >
             {label}
-            {active && <span className="absolute inset-x-3 bottom-0 h-0.5 bg-ink" />}
+            {active && <span className="absolute inset-x-3 bottom-0 h-0.5 bg-brand" />}
           </Link>
         );
       })}

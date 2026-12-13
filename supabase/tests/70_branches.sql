@@ -230,6 +230,49 @@ select tests.eq(my_profile(), null, 'staff of a switched-off branch have no prof
 select tests.throws('select count(*) from list_products()', '%ไม่มีสิทธิ์ใช้งาน%', 'staff of a switched-off branch cannot sell');
 :as_owner
 select save_branch(jsonb_build_object('branch_id', :b2, 'is_active', true)) = :b2;
+
+-- v11: the main branch is the store room. Sending goods to a branch takes
+-- them out of the main branch's stock.
+:as_db
+select stock_quantity as tw_main from branch_stock where branch_id = :main and product_id = :water \gset
+select stock_quantity as tw_b2 from branch_stock where branch_id = :b2 and product_id = :water \gset
+select cost_price as tw_cost from branch_stock where branch_id = :main and product_id = :water \gset
+:as_staff
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 3}, {"product_id": %s, "quantity": 2}]', :water, :water)::jsonb, 'รอบเช้า'), 1,
+  'main-branch staff send goods to a branch (same product twice counts once)');
+:as_db
+select tests.eq((select stock_quantity from branch_stock where branch_id = :main and product_id = :water), :tw_main - 5,
+  'goods sent leave the main branch');
+select tests.eq((select stock_quantity from branch_stock where branch_id = :b2 and product_id = :water), :tw_b2 + 5,
+  'goods sent arrive at the branch');
+select tests.eq((select cost_price from branch_stock where branch_id = :b2 and product_id = :water), :tw_cost::numeric,
+  'goods arrive at the main branch''s cost');
+select tests.eq((select string_agg(reason || ':' || change || ':' || note, ',' order by movement_id) from stock_movements
+                 where reason like 'transfer%'), 'transfer_out:-5.000:ส่งไป สาขาตลาด · รอบเช้า,transfer_in:5.000:รับจากสาขาหลัก · รอบเช้า',
+  'both sides of the transfer are logged');
+:as_owner
+select tests.eq((select transferred from stock_report(current_date - 1, current_date + 1, :b2) where product_id = :water), 5.000,
+  'the branch''s stock report shows goods that came from the main branch');
+select tests.eq((select transferred from stock_report(current_date - 1, current_date + 1, 0) where product_id = :water), 0.000,
+  'all branches together: transfers cancel out');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 100000}]')$q$, :b2, :water),
+  '%เหลือไม่พอ%', 'cannot send more than the main branch holds');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :main, :water),
+  '%ไม่ใช่สาขาหลัก%', 'cannot send to the main branch itself');
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 0}]')$q$, :b2, :water),
+  '%', 'cannot send nothing');
+select tests.throws(format($q$select transfer_stock(%s, '[]')$q$, :b2), '%ไม่มีรายการ%', 'cannot send an empty list');
+select tests.ok((select (b->>'stock_value')::numeric >= 0 and (b->>'products')::int > 0
+                 from jsonb_array_elements(branch_summary(current_date, current_date)) b where (b->>'branch_id')::bigint = :b2),
+  'branch cards show what each branch holds');
+:as_nok
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :water),
+  '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'branch staff cannot send goods, not even to themselves');
+:as_other
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :water),
+  '%ไม่พบสาขา%', 'another shop cannot send goods to our branch');
+:as_anon
+select tests.throws(format($q$select transfer_stock(%s, '[]')$q$, :b2), '%', 'nobody signed out can send goods');
 :as_db
 select tests.eq((select count(*)::int from branch_stock p
                  where p.stock_quantity <> coalesce((select m.balance from stock_movements m
