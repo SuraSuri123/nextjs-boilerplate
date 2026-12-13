@@ -7,11 +7,19 @@ select tests.eq((my_profile()->>'sees_all_branches')::boolean, true, 'the owner 
 select tests.throws($q$select save_branch('{"name":"สาขาหลัก"}')$q$, '%มีสาขาชื่อ%', 'two branches cannot share a name');
 select save_branch('{"name":"สาขาตลาด","receipt_address":"5 ตลาดเช้า"}') as b2 \gset
 select tests.eq(jsonb_array_length(branch_list()), 2, 'the owner sees both branches');
-select tests.eq((select count(*)::int from list_products(true, :b2)), (select count(*)::int from list_products(true)),
-  'a new branch gets every product');
-select tests.eq((select sum(stock_quantity) from list_products(true, :b2)), 0::numeric, 'a new branch starts with no stock');
-select tests.eq((select price from list_products(true, :b2) where product_id = :water), 10.00,
+:as_db
+select tests.eq((select count(*)::int from branch_stock where branch_id = :b2),
+  (select count(*)::int from branch_stock where branch_id = :main), 'a new branch gets every product (price and switch)');
+select tests.eq((select sum(stock_quantity) from branch_stock where branch_id = :b2), 0::numeric, 'a new branch starts with no stock');
+select tests.eq((select price from branch_stock where branch_id = :b2 and product_id = :water), 10.00,
   'a new branch starts at the main branch''s prices');
+:as_owner
+-- v11: a branch lists only what it carries; before anything is sent that is
+-- only the products whose stock is not counted
+select tests.eq((select count(*)::int from list_products(true, :b2) where track_stock), 0,
+  'a new branch lists no counted goods until the main branch sends some');
+select tests.eq((select count(*)::int from list_products(true, :b2) where not track_stock),
+  (select count(*)::int from list_products(true) where not track_stock), 'products not counted are listed at every branch');
 select tests.throws(format($q$select save_branch('{"branch_id": %s, "is_active": false}')$q$, :main),
   '%ปิดสาขาหลักไม่ได้%', 'the main branch cannot be switched off');
 
@@ -109,10 +117,14 @@ select tests.ok(checkout_sale(format($q${"items":[{"product_id":%s,"quantity":1,
   like '%ปิดขายที่สาขานี้%', 'an offline bill for a switched-off product is kept, with a note');
 :as_owner
 select save_product(null, 'ไข่ไก่ แผง', 'ของสด', 'pack', 110, 95, 2, null, 4, true) as eggs \gset
-select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 1,
+:as_db
+select tests.eq((select count(*)::int from branch_stock where branch_id = :b2 and product_id = :eggs), 1,
   'a new product is at every branch');
-select tests.eq((select price || '/' || stock_quantity from list_products(true, :b2) where product_id = :eggs), '110.00/0.000',
+select tests.eq((select price || '/' || stock_quantity from branch_stock where branch_id = :b2 and product_id = :eggs), '110.00/0.000',
   'a new product starts at another branch with its price and no stock');
+:as_owner
+select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 0,
+  'a new product is not listed at another branch until it is sent there');
 select tests.eq((select stock_quantity from list_products() where product_id = :eggs), 4.000, 'its first stock goes to the main branch');
 
 -- Tax details per branch: the branch is its own taxpayer.
@@ -262,6 +274,27 @@ select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "qu
 select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 0}]')$q$, :b2, :water),
   '%', 'cannot send nothing');
 select tests.throws(format($q$select transfer_stock(%s, '[]')$q$, :b2), '%ไม่มีรายการ%', 'cannot send an empty list');
+select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 0, 'eggs not sent yet');
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 1}]', :eggs)::jsonb), 1, 'send eggs');
+select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 1,
+  'goods sent from the main branch show at the branch');
+:as_db
+update branch_stock set stock_quantity = 0 where branch_id = :b2 and product_id = :eggs;
+:as_owner
+select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 1,
+  'once sent, goods stay listed when they run out (shown as out of stock)');
+:as_db
+update branch_stock set stock_quantity = 1 where branch_id = :b2 and product_id = :eggs;
+:as_owner
+select count(*)::int as main_listed from list_products(true, :main) \gset
+:as_db
+select tests.eq(:main_listed,
+  (select count(*)::int from branch_stock bs join products p using (product_id) where bs.branch_id = :main and bs.is_sold and p.is_active),
+  'the main branch lists everything it sells');
+:as_owner
+select tests.ok((select (b->>'products')::int = (select count(*)::int from list_products(true, :b2) where track_stock)
+                 from jsonb_array_elements(branch_summary(current_date, current_date)) b where (b->>'branch_id')::bigint = :b2),
+  'a branch block counts only the goods the branch carries');
 select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 5}, {"product_id": %s, "quantity": -3}]')$q$, :b2, :water, :water),
   '%มากกว่า 0%', 'a minus line is refused, not netted away');
 select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 0.0004}]')$q$, :b2, :water),

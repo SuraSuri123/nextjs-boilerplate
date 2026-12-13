@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import BarChart, { type Bar, dayBars } from '@/components/BarChart';
+import LineChart, { type Bar, dayBars } from '@/components/LineChart';
 import BranchSheet from '@/components/BranchSheet';
 import BranchTabs from '@/components/BranchTabs';
 import TransferSheet from '@/components/TransferSheet';
@@ -210,7 +210,7 @@ function BranchBlock({
             <p className="mb-4 text-xs text-slate-500">7 วันล่าสุด</p>
             {week ? (
               week.length ? (
-                <BarChart bars={week} height={56} compact title={`ยอดขาย 7 วันของ${b.name}`} />
+                <LineChart bars={week} height={56} compact title={`ยอดขาย 7 วันของ${b.name}`} />
               ) : (
                 <p className="h-[76px] text-sm text-slate-400">ดูกราฟไม่ได้</p>
               )

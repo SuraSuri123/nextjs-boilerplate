@@ -35,6 +35,9 @@
 --   * v11: the main branch is also the shop's store room. Stock sent to
 --     another branch (transfer_stock) leaves the main branch's stock and
 --     arrives at the other branch, both logged in stock_movements.
+--     Another branch lists only what it carries (private.carried): goods
+--     the main branch sent it (or it ever moved), plus products whose stock
+--     is not counted. The main branch lists everything.
 -- =====================================================================
 
 create table if not exists products (
@@ -639,6 +642,18 @@ begin
   return p_branch;
 end $$;
 
+-- v11: does branch p_branch carry product p_product? The main branch carries
+-- everything. Another branch carries what has ever moved there (sent from
+-- the main branch, sold, counted) or is in stock, and products whose stock
+-- is not counted (nothing to send).
+create or replace function private.carried(p_branch bigint, p_product bigint, p_track boolean, p_qty numeric)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select not p_track or p_qty <> 0
+      or exists (select 1 from branches b where b.branch_id = p_branch and b.is_main)
+      or exists (select 1 from stock_movements sm where sm.branch_id = p_branch and sm.product_id = p_product);
+$$;
+
 -- A branch id sent as text in a jsonb (null when left out).
 create or replace function private.branch_key(p jsonb) returns bigint
 language plpgsql immutable as $$
@@ -1227,7 +1242,8 @@ begin
     from products p
     join branch_stock bs on bs.product_id = p.product_id and bs.branch_id = v_branch
     where p.store_id = v_me.store_id and p.is_active = coalesce(p_active, true)
-      and (not coalesce(p_active, true) or bs.is_sold)
+      and (not coalesce(p_active, true)
+           or (bs.is_sold and private.carried(bs.branch_id, p.product_id, p.track_stock, bs.stock_quantity)))
     order by p.name;
 end $$;
 
@@ -2852,6 +2868,7 @@ begin
              (count(*) filter (where bs.stock_quantity <= 0))::int as out_items
       from branch_stock bs join products p on p.product_id = bs.product_id
       where bs.branch_id = b.branch_id and bs.is_sold and p.is_active and p.track_stock
+        and private.carried(bs.branch_id, p.product_id, p.track_stock, bs.stock_quantity)
     ) k
     cross join lateral (
       select coalesce(sum(e.bills), 0)::int as bills, coalesce(sum(e.revenue), 0) as revenue,

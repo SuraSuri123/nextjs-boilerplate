@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import BarChart, { dayBars } from '@/components/BarChart';
+import LineChart, { dayBars } from '@/components/LineChart';
 import BranchSheet from '@/components/BranchSheet';
 import ProductImage from '@/components/ProductImage';
 import TransferSheet from '@/components/TransferSheet';
@@ -216,7 +216,7 @@ function Overview({ branchId, name, from, to, days }: { branchId: number; name: 
         <h2 className="font-semibold">ยอดขายรายวัน</h2>
         {error && <p className="py-2 text-sm text-red-700">{error}</p>}
         {bars ? (
-          <BarChart bars={bars} title={`ยอดขายรายวันของ${name}`} height={180} />
+          <LineChart bars={bars} title={`ยอดขายรายวันของ${name}`} height={180} />
         ) : (
           !error && <div className="mt-2 h-[230px] animate-pulse bg-canvas" />
         )}
