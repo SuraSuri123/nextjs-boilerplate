@@ -136,7 +136,7 @@ export default function LineChart({
         {hover !== null ? dot(hover, true) : dot(last, false)}
         {compact && peak >= 0 && (
           <span
-            className="pointer-events-none absolute -translate-y-full pb-1 text-[10px] font-semibold text-slate-600 tabular-nums"
+            className="pointer-events-none absolute pb-1 text-[10px] font-semibold text-slate-600 tabular-nums"
             style={{
               left: `${Math.min(Math.max(xs[peak], 8), 92)}%`,
               top: `${ys[peak]}%`,

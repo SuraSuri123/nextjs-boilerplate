@@ -275,7 +275,15 @@ select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "qu
   '%', 'cannot send nothing');
 select tests.throws(format($q$select transfer_stock(%s, '[]')$q$, :b2), '%ไม่มีรายการ%', 'cannot send an empty list');
 select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 0, 'eggs not sent yet');
+:as_nok
+select tests.eq((select count(*)::int from list_products() where product_id = :eggs), 0,
+  'the branch''s own sell screen does not list goods never sent there');
+:as_owner
 select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 1}]', :eggs)::jsonb), 1, 'send eggs');
+:as_nok
+select tests.eq((select count(*)::int from list_products() where product_id = :eggs), 1,
+  'once sent, the branch''s own sell screen lists them');
+:as_owner
 select tests.eq((select count(*)::int from list_products(true, :b2) where product_id = :eggs), 1,
   'goods sent from the main branch show at the branch');
 :as_db
