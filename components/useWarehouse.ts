@@ -12,6 +12,8 @@ import type { Product } from '@/types/database';
  * branch's stock to send from.
  */
 export function useWarehouse(): {
+  /** false until we know whether the picked branch is the main one */
+  ready: boolean;
   to: { branch_id: number; name: string } | null;
   mainName: string;
   source: Product[] | null;
@@ -41,12 +43,13 @@ export function useWarehouse(): {
         const source = await branchProducts(main.branch_id);
         if (live) setState({ key: picked, to, mainName: main.name, source });
       })
-      .catch(() => live && setState((s) => ({ ...s, key: picked })));
+      .catch(() => live && setState((s) => ({ ...s, key: picked, to: null, source: null })));
     return () => {
       live = false;
     };
   }, [picked]);
 
-  if (picked === null || state.key !== picked) return { to: null, mainName: state.mainName, source: null };
-  return { to: state.to, mainName: state.mainName, source: state.source };
+  if (picked === null) return { ready: true, to: null, mainName: state.mainName, source: null };
+  if (state.key !== picked) return { ready: false, to: null, mainName: state.mainName, source: null };
+  return { ready: true, to: state.to, mainName: state.mainName, source: state.source };
 }

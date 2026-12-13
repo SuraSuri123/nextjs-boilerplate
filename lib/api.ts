@@ -499,9 +499,20 @@ export async function branchProducts(branch: number): Promise<Product[]> {
   return rows.map((p) => num(p, ['price', 'cost_price', 'stock_quantity', 'low_stock_at']));
 }
 
-/** Sends goods from the main branch to another one; the main branch's stock goes down. */
-export function transferStock(toBranch: number, items: { product_id: number; quantity: number }[], note: string | null) {
-  return unwrap<number>(db().rpc('transfer_stock', { p_to_branch: toBranch, p_items: items, p_note: note }));
+/**
+ * Sends goods from the main branch to another one; the main branch's stock
+ * goes down. clientId: one id per sheet, so a retry after a slow answer is
+ * saved once.
+ */
+export function transferStock(
+  toBranch: number,
+  items: { product_id: number; quantity: number }[],
+  note: string | null,
+  clientId: string
+) {
+  return unwrap<number>(
+    db().rpc('transfer_stock', { p_to_branch: toBranch, p_items: items, p_note: note, p_client_id: clientId })
+  );
 }
 
 /** One card per branch: today, this month, the last days of sales and stock. */

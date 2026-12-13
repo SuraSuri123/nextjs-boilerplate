@@ -41,3 +41,8 @@ fi
 cat "$here/03_actors.sql" "$here"/[1-8]*.sql "$here/99_report.sql" \
   | run ${TEST_ECHO:-} -v VERBOSITY=terse -P tuples_only=on -P format=unaligned 2>&1 \
   | grep -v '^t$' || { echo "database tests FAILED"; exit 1; }
+
+# Updates must still go in once the shop has used every feature (transfers,
+# refunds, branches): the same schema.sql again over the tested database.
+run -f "$here/../schema.sql" >/dev/null || { echo "schema.sql cannot be run again over used data"; exit 1; }
+echo "schema.sql runs again over the tested data"

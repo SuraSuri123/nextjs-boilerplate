@@ -97,9 +97,7 @@ alter table stock_movements add column if not exists balance   numeric(12,3);
 alter table stock_movements add column if not exists unit_cost numeric(12,2);
 -- Reasons: sale/void/refund (from sales), receive, adjust (stock count), create (first stock),
 -- and stock taken out: waste (spoiled/expired), use (own use), lost, return (back to supplier).
-alter table stock_movements drop constraint if exists stock_movements_reason_check;
-alter table stock_movements add constraint stock_movements_reason_check
-  check (reason in ('sale', 'void', 'refund', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return'));
+-- The list of allowed reasons is set once, further down (v11 added transfers).
 
 -- Added in v4: product photo (public URL in Supabase Storage).
 alter table products add column if not exists image_url text;
@@ -548,6 +546,21 @@ alter table stock_movements add constraint stock_movements_reason_check
   check (reason in ('sale', 'void', 'refund', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return',
                     'transfer_in', 'transfer_out'));
 
+-- One row per transfer, so the same transfer sent twice (a retry after a
+-- slow answer) is saved once: client_id comes from the screen that sent it.
+create table if not exists stock_transfers (
+  transfer_id  bigint generated always as identity primary key,
+  store_id     bigint not null references stores (store_id),
+  client_id    uuid not null,
+  from_branch  bigint not null references branches (branch_id),
+  to_branch    bigint not null references branches (branch_id),
+  items        integer not null,
+  created_by   uuid references auth.users (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  unique (store_id, client_id)
+);
+alter table stock_transfers enable row level security;
+
 -- People added without a branch (the Edge Function "admin-users") start
 -- at the main branch; the owner can move them.
 create or replace function private.staff_default_branch() returns trigger
@@ -824,7 +837,7 @@ declare
 begin
   foreach r in array array['anon', 'authenticated'] loop
     if exists (select 1 from pg_roles where rolname = r) then
-      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices, refunds, refund_items, branches, branch_stock from %I', r);
+      execute format('revoke all on stores, staff, products, sales, sale_items, stock_movements, shifts, shift_cash_moves, pos_devices, tax_invoices, refunds, refund_items, branches, branch_stock, stock_transfers from %I', r);
       execute format('revoke all on all sequences in schema public from %I', r);
       execute format('revoke all on schema private from %I', r);
     end if;
@@ -1503,7 +1516,7 @@ declare
 begin
   -- v11: other branches are stocked from the main branch (transfer_stock)
   if not exists (select 1 from branches b where b.branch_id = v_branch and b.is_main) then
-    raise exception 'สาขาย่อยรับของจากสาขาหลักเท่านั้น ใช้ "เติมจากสาขาหลัก"';
+    raise exception 'สาขาย่อยรับของจากสาขาหลักเท่านั้น ใช้ "เติมจากสาขาหลัก" บนเว็บหลังบ้าน';
   end if;
   update branch_stock set
     stock_quantity = stock_quantity + v_qty,
@@ -1618,8 +1631,10 @@ end $$;
 -- refused when the main branch has less than is sent. The branch's cost
 -- becomes the average of what it had and what arrived (at the main
 -- branch's cost). p_items: [{"product_id": 1, "quantity": 12}, ...]
-create or replace function transfer_stock(p_to_branch bigint, p_items jsonb, p_note text default null)
-returns integer
+drop function if exists transfer_stock(bigint, jsonb, text);
+create or replace function transfer_stock(
+  p_to_branch bigint, p_items jsonb, p_note text default null, p_client_id uuid default null
+) returns integer
 language plpgsql security definer set search_path = public as $$
 declare
   v_me    staff := private.need('receive');
@@ -1634,9 +1649,18 @@ declare
   v_cost  numeric;
   v_name  text;
   v_count integer := 0;
+  v_done  integer;
 begin
   if not private.at_main(v_me) then
     raise exception 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้' using errcode = '42501';
+  end if;
+  -- sent before (a retry): nothing moves twice
+  if p_client_id is not null then
+    perform pg_advisory_xact_lock(hashtext('transfer'), hashtext(p_client_id::text));
+    select t.items into v_done from stock_transfers t where t.store_id = v_me.store_id and t.client_id = p_client_id;
+    if found then
+      return v_done;
+    end if;
   end if;
   select b.branch_id into v_main from branches b where b.store_id = v_me.store_id and b.is_main;
   select * into v_to from branches b where b.branch_id = p_to_branch and b.store_id = v_me.store_id;
@@ -1688,6 +1712,10 @@ begin
             v_src.cost_price, v_me.user_id, v_main);
     v_count := v_count + 1;
   end loop;
+  if p_client_id is not null then
+    insert into stock_transfers (store_id, client_id, from_branch, to_branch, items, created_by)
+    values (v_me.store_id, p_client_id, v_main, v_to.branch_id, v_count, v_me.user_id);
+  end if;
   return v_count;
 end $$;
 
@@ -3179,7 +3207,7 @@ begin
     grant execute on function price_table() to authenticated;
     grant execute on function save_branch_prices(jsonb) to authenticated;
     grant execute on function branch_summary(date, date) to authenticated;
-    grant execute on function transfer_stock(bigint, jsonb, text) to authenticated;
+    grant execute on function transfer_stock(bigint, jsonb, text, uuid) to authenticated;
     grant execute on function branch_overview(integer) to authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then

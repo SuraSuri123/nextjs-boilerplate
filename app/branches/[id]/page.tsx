@@ -331,9 +331,14 @@ function StockPanel({
     low: (products ?? []).filter(isLow).length,
     out: (products ?? []).filter(isOut).length,
   };
+  // low or out here, and the main branch has some: up to twice the warning
+  // level, never more than the main branch holds
   const needing = (products ?? [])
-    .filter((p) => isLow(p) || isOut(p))
-    .map((p) => ({ product_id: p.product_id, quantity: Math.max(1, Math.ceil(p.low_stock_at * 2 - p.stock_quantity)) }));
+    .filter((p) => (isLow(p) || isOut(p)) && (mainQty.get(p.product_id) ?? 0) > 0)
+    .map((p) => ({
+      product_id: p.product_id,
+      quantity: Math.min(mainQty.get(p.product_id) ?? 0, Math.max(1, Math.ceil(p.low_stock_at * 2 - p.stock_quantity))),
+    }));
 
   return (
     <>
@@ -408,7 +413,7 @@ function StockPanel({
                 </div>
                 {!card.is_main && card.is_active && (
                   <button
-                    className="rounded-lg border border-brand/40 px-2.5 py-1.5 text-sm font-semibold text-brand hover:bg-brand-soft disabled:opacity-40"
+                    className="min-h-11 min-w-14 rounded-lg border border-brand/40 px-3 text-sm font-semibold text-brand hover:bg-brand-soft disabled:opacity-40"
                     disabled={!source}
                     onClick={() => setSending([{ product_id: p.product_id, quantity: 0 }])}
                   >
@@ -446,19 +451,20 @@ function StockPanel({
 function SalesPanel({ branchId }: { branchId: number }) {
   const [day, setDay] = useState(todayTH);
   const [loaded, setLoaded] = useState<{ key: string; sales: Sale[] } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failedAt, setFailed] = useState<{ key: string; msg: string } | null>(null);
   const today = todayTH();
 
   useEffect(() => {
     let live = true;
     salesOfDay(day, branchId)
       .then((s) => live && setLoaded({ key: day, sales: s }))
-      .catch((e) => live && setFailed(errorText(e)));
+      .catch((e) => live && setFailed({ key: day, msg: errorText(e) }));
     return () => {
       live = false;
     };
   }, [day, branchId]);
   const sales = loaded?.key === day ? loaded.sales : null;
+  const failed = failedAt?.key === day ? failedAt.msg : null;
   const done = (sales ?? []).filter((s) => s.status === 'completed');
   const total = done.reduce((s, x) => s + x.total_amount - (x.refunded_amount ?? 0), 0);
 
@@ -540,17 +546,18 @@ function TopPanel({ branchId }: { branchId: number }) {
   const thisMonth = todayTH().slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
   const [loaded, setLoaded] = useState<{ key: string; rows: ProductSalesRow[] } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failedAt, setFailed] = useState<{ key: string; msg: string } | null>(null);
 
   useEffect(() => {
     let live = true;
     productSales(`${month}-01`, monthEnd(month), branchId)
       .then((r) => live && setLoaded({ key: month, rows: r }))
-      .catch((e) => live && setFailed(errorText(e)));
+      .catch((e) => live && setFailed({ key: month, msg: errorText(e) }));
     return () => {
       live = false;
     };
   }, [month, branchId]);
+  const failed = failedAt?.key === month ? failedAt.msg : null;
   const rows = loaded?.key === month ? [...loaded.rows].sort((a, b) => b.revenue - a.revenue) : null;
   const max = Math.max(1, ...(rows ?? []).map((r) => r.revenue));
 

@@ -149,7 +149,7 @@ export default function BuyPage() {
                 ส่ง/คัดลอก
               </button>
               <button
-                disabled={chosen.length === 0 || (!!wh.to && !wh.source)}
+                disabled={chosen.length === 0 || !wh.ready || (!!wh.to && !wh.source)}
                 onClick={() => setReceiving(true)}
                 className="btn-primary"
               >

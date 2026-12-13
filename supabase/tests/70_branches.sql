@@ -99,7 +99,39 @@ select tests.eq((select transferred from stock_report(current_date, current_date
 select tests.eq((select closing - opening from stock_report(current_date, current_date, 0) where product_id = :water)
                 - (select received - sold - removed + adjusted from stock_report(current_date, current_date, 0) where product_id = :water),
   0.000, 'the all-branch stock report still adds up');
-select tests.eq(jsonb_array_length(branch_overview(7)), 2, 'the owner gets a card for each branch');
+select tests.eq((select closing - opening - (received - sold - removed + adjusted + transferred)
+                 from stock_report(current_date, current_date, :b2) where product_id = :water), 0.000,
+  'the branch''s stock report adds up with transfers');
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 2}]', :rice)::jsonb), 1,
+  'more goods for the branch');
+:as_db
+select cost_price as b2_cost from branch_stock where branch_id = :b2 and product_id = :rice \gset
+update branch_stock set cost_price = 20 where branch_id = :main and product_id = :rice;
+select stock_quantity as main_rice from branch_stock where branch_id = :main and product_id = :rice \gset
+:as_owner
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 1}]', :rice)::jsonb, null,
+  'c0000000-0000-0000-0000-000000000001'), 1, 'a transfer with the screen''s id');
+select tests.eq(transfer_stock(:b2, format('[{"product_id": %s, "quantity": 1}]', :rice)::jsonb, null,
+  'c0000000-0000-0000-0000-000000000001'), 1, 'the same transfer sent again answers the same');
+:as_db
+select tests.eq(stock_quantity, :main_rice - 1, 'a transfer sent twice leaves the main branch only once')
+from branch_stock where branch_id = :main and product_id = :rice;
+select tests.eq(cost_price, round((2 * :b2_cost + 20) / 3, 2), 'the branch''s cost becomes the average of old and new goods')
+from branch_stock where branch_id = :b2 and product_id = :rice;
+update staff set can_receive = false where user_id = '00000000-0000-0000-0000-00000000000b';
+:as_staff
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b2, :water),
+  '%บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้%', 'main-branch staff without goods-in cannot send goods');
+:as_db
+update staff set can_receive = true where user_id = '00000000-0000-0000-0000-00000000000b';
+:as_owner
+select save_branch('{"name":"สาขาปิด"}') as b3 \gset
+select save_branch(format('{"branch_id": %s, "is_active": false}', :b3)::jsonb) = :b3;
+select tests.throws(format($q$select transfer_stock(%s, '[{"product_id": %s, "quantity": 1}]')$q$, :b3, :water),
+  '%สาขานี้ปิดอยู่%', 'goods cannot be sent to a closed branch');
+select tests.throws(format($q$select transfer_stock(999999, '[{"product_id": %s, "quantity": 1}]')$q$, :water),
+  '%ไม่พบสาขา%', 'goods cannot be sent to an unknown branch');
+select tests.eq(jsonb_array_length(branch_overview(7)), 3, 'the owner gets a card for each branch');
 select tests.eq((select jsonb_array_length(o->'days') from jsonb_array_elements(branch_overview(7)) o limit 1), 7,
   'each card has a day for every day asked');
 

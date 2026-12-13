@@ -158,7 +158,7 @@ export default function StockPage() {
             </div>
             <button
               onClick={() => setOpen('batch')}
-              disabled={!!wh.to && !wh.source}
+              disabled={!wh.ready || (!!wh.to && !wh.source)}
               className="btn-ghost px-3"
               title={wh.to ? `ของจะถูกตัดจากสต็อก${wh.mainName}` : undefined}
             >

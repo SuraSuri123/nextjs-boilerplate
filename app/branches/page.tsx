@@ -40,7 +40,8 @@ export default function BranchesPage() {
 
   const main = branches.find((b) => b.is_main) ?? null;
   const all = cards ?? [];
-  const sum = (f: (c: BranchCard) => number) => all.filter((c) => c.is_active).reduce((s, c) => s + f(c), 0);
+  // every branch, closed ones too, so the totals match the summary pages
+  const sum = (f: (c: BranchCard) => number) => all.reduce((s, c) => s + f(c), 0);
 
   return (
     <>

@@ -37,6 +37,14 @@ export default function BatchReceive({
   const [search, setSearch] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // one id for this sheet: pressing send again after a slow answer moves nothing twice
+  const [clientId] = useState(() =>
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+          (Number(c) ^ (Math.random() * 16) >> (Number(c) / 4)).toString(16)
+        )
+  );
   const byId = useMemo(() => new Map(products.map((p) => [p.product_id, p])), [products]);
   const fromMain = useMemo(() => new Map((source ?? []).map((p) => [p.product_id, p])), [source]);
   const moving = !!transferTo;
@@ -71,7 +79,8 @@ export default function BatchReceive({
         const n = await transferStock(
           transferTo.branch_id,
           valid.map((l) => ({ product_id: l.product_id, quantity: parseFloat(l.quantity) })),
-          note || null
+          note || null,
+          clientId
         );
         onDone(`ส่ง ${n} รายการไป${transferTo.name}แล้ว สต็อกสาขาหลักลดลงตามจำนวน`);
         return;
