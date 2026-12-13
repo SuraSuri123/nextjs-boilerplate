@@ -12,7 +12,10 @@ select tile_mode = 'image' as photo_kept from products where name = 'น้ำ�
 select 1/0;
 \endif
 -- v10: stock, prices and costs moved to the main branch unchanged
-select count(*) = 0 as stock_kept from products p
+-- (only when the old schema had no branches yet; from v10 on, products
+-- only keep the starting values)
+select had_branches from public.upgrade_from \gset
+select :'had_branches'::boolean or count(*) = 0 as stock_kept from products p
 left join branch_stock bs on bs.product_id = p.product_id
   and bs.branch_id = (select branch_id from branches where store_id = p.store_id and is_main)
 where bs.product_id is null or (bs.stock_quantity, bs.price, bs.cost_price, bs.low_stock_at)
@@ -36,6 +39,7 @@ select 1/0;
 select 1/0;
 \endif
 \else
+create table public.upgrade_from as select to_regclass('public.branch_stock') is not null as had_branches;
 update products set image_url = 'https://example.com/water.jpg' where name = 'น้ำดื่ม 600 มล.';
 -- an old schema that already has tile_mode keeps the owner's choice: show the photo
 select exists (select 1 from information_schema.columns

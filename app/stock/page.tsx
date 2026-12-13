@@ -8,11 +8,13 @@ import ProductImage from '@/components/ProductImage';
 import MoveRow from '@/components/MoveRow';
 import Sheet from '@/components/Sheet';
 import StockTabs from '@/components/StockTabs';
+import TransferSheet from '@/components/TransferSheet';
 import { useToast } from '@/components/Toast';
 import {
   adjustStock,
   archiveProduct,
   cachedProducts,
+  listBranches,
   listHiddenProducts,
   listProducts,
   productMoves,
@@ -24,6 +26,7 @@ import {
   saveProduct,
   setProductImage,
 } from '@/lib/api';
+import { useStockBranch } from '@/lib/branch';
 import { shrinkImage } from '@/lib/image';
 import {
   MOVE_LABELS,
@@ -35,7 +38,7 @@ import {
   isOut,
   qty,
 } from '@/lib/format';
-import type { Product, ProductUnit, RemoveReason, StockMove } from '@/types/database';
+import type { Branch, Product, ProductUnit, RemoveReason, StockMove } from '@/types/database';
 
 type Filter = 'all' | 'low' | 'out' | 'hidden';
 type Sort = 'name' | 'least' | 'value';
@@ -60,6 +63,9 @@ export default function StockPage() {
   const [category, setCategory] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>('name');
   const [open, setOpen] = useState<Product | 'new' | 'batch' | 'rename' | null>(null);
+  // v11: another branch is filled up from the main branch (its stock goes down)
+  const otherBranch = useStockBranch();
+  const [sendFrom, setSendFrom] = useState<Branch[] | null>(null);
   const toast = useToast();
   const showToast = toast.show;
 
@@ -152,9 +158,23 @@ export default function StockPage() {
                 className="field"
               />
             </div>
-            <button onClick={() => setOpen('batch')} className="btn-ghost px-3">
-              รับเข้า
-            </button>
+            {otherBranch === null ? (
+              <button onClick={() => setOpen('batch')} className="btn-ghost px-3">
+                รับเข้า
+              </button>
+            ) : (
+              <button
+                onClick={() =>
+                  listBranches()
+                    .then(setSendFrom)
+                    .catch((e) => toast.show(errorText(e), 'error'))
+                }
+                className="btn-ghost px-3"
+                title="ส่งของจากสาขาหลักมาสาขานี้"
+              >
+                เติมจากหลัก
+              </button>
+            )}
             <button onClick={() => setOpen('new')} className="btn-primary px-3">
               เพิ่ม
             </button>
@@ -280,6 +300,18 @@ export default function StockPage() {
             onError={(m) => toast.show(m, 'error')}
           />
         </Sheet>
+      )}
+      {sendFrom && (
+        <TransferSheet
+          branches={sendFrom}
+          to={otherBranch}
+          onClose={() => setSendFrom(null)}
+          onDone={(m) => {
+            setSendFrom(null);
+            done(m);
+          }}
+          onError={(m) => toast.show(m, 'error')}
+        />
       )}
       {open === 'batch' && (
         <BatchReceive

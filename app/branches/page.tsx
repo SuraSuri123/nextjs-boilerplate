@@ -1,99 +1,118 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import BarChart, { type Bar, dayBars } from '@/components/BarChart';
+import BranchSheet from '@/components/BranchSheet';
 import BranchTabs from '@/components/BranchTabs';
-import Sheet from '@/components/Sheet';
+import TransferSheet from '@/components/TransferSheet';
 import { useToast } from '@/components/Toast';
-import { listBranches, saveBranch } from '@/lib/api';
-import { errorText } from '@/lib/format';
-import type { Branch } from '@/types/database';
-
-const branchLabel = (b?: string | null) => (!b || b === '00000' ? 'สำนักงานใหญ่' : `สาขาที่ ${b}`);
+import { branchIncome, branchSummary, listBranches } from '@/lib/api';
+import { addDays, baht, errorText, todayTH } from '@/lib/format';
+import type { Branch, BranchTotals } from '@/types/database';
 
 /**
- * v10: the shop's branches. The main branch runs products, prices and stock
- * for every branch; each branch has its own receipt lines and tax details.
+ * v11: every branch as a block. A block shows today's sales, the last 7
+ * days as a small chart and what the branch holds; pressing it opens the
+ * branch's own page. The main branch is also the store room.
  */
 export default function BranchesPage() {
+  const today = todayTH();
+  const weekFrom = addDays(today, -6);
   const [list, setList] = useState<Branch[] | null>(null);
+  const [totals, setTotals] = useState<Map<number, BranchTotals>>(new Map());
+  const [weeks, setWeeks] = useState<Map<number, Bar[]>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Branch | 'new' | null>(null);
+  const [sending, setSending] = useState<number | 'any' | null>(null);
   const toast = useToast();
 
-  const refresh = useCallback(
-    () =>
-      listBranches(true)
-        .then((all) => {
-          setList(all);
-          setError(null);
-        })
-        .catch((e) => setError(errorText(e))),
-    []
-  );
+  const refresh = useCallback(() => {
+    listBranches(true)
+      .then((all) => {
+        setList(all);
+        setError(null);
+        // numbers come after the blocks are on screen
+        branchSummary(today, today)
+          .then((rows) => setTotals(new Map(rows.map((r) => [r.branch_id, r]))))
+          .catch(() => setTotals(new Map()));
+        Promise.all(
+          all
+            .filter((b) => b.is_active)
+            .map((b) =>
+              branchIncome(b.branch_id, weekFrom, today)
+                .then((rows) => [b.branch_id, dayBars(rows, weekFrom, 7)] as const)
+                .catch(() => [b.branch_id, [] as Bar[]] as const)
+            )
+        ).then((pairs) => setWeeks(new Map(pairs)));
+      })
+      .catch((e) => setError(errorText(e)));
+  }, [today, weekFrom]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const open = (list ?? []).filter((b) => b.is_active);
+  const all = [...totals.values()].reduce(
+    (a, t) => ({ revenue: a.revenue + t.revenue, bills: a.bills + t.bills, profit: a.profit + t.profit }),
+    { revenue: 0, bills: 0, profit: 0 }
+  );
 
   return (
     <>
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur">
         <BranchTabs />
       </header>
-      <main>
-        <div className="flex items-end justify-between px-4 pb-3 pt-5">
+      <main className="mx-auto max-w-6xl px-4 pb-8">
+        <div className="flex flex-wrap items-end justify-between gap-3 pb-4 pt-5">
           <div>
             <h1 className="text-xl font-bold">สาขา</h1>
-            <p className="text-sm text-slate-500">สาขาหลักดูแลสินค้า ราคา และสต็อกของทุกสาขา</p>
+            <p className="text-sm text-slate-600">สาขาหลักเป็นทั้งหน้าร้านและคลังสินค้าของทุกสาขา</p>
           </div>
-          <button className="shrink-0 text-sm font-semibold text-brand" onClick={() => setEditing('new')}>
-            เพิ่มสาขา
-          </button>
+          <div className="flex gap-2">
+            {open.length > 1 && (
+              <button className="btn-ghost py-2 text-sm" onClick={() => setSending('any')}>
+                เติมสต็อกสาขา
+              </button>
+            )}
+            <button className="btn-primary py-2 text-sm" onClick={() => setEditing('new')}>
+              + เพิ่มสาขา
+            </button>
+          </div>
         </div>
 
-        {error && <p className="px-4 py-2 text-sm text-red-700">{error}</p>}
+        {totals.size > 1 && (
+          <section className="card mb-4 grid grid-cols-3 divide-x divide-line">
+            <Stat label="ทุกสาขาวันนี้" value={baht(all.revenue)} strong />
+            <Stat label="บิล" value={String(all.bills)} />
+            <Stat label="กำไร" value={baht(all.profit)} tone={all.profit < 0 ? 'text-red-600' : ''} />
+          </section>
+        )}
+
+        {error && <p className="py-2 text-sm text-red-700">{error}</p>}
         {!list ? (
-          !error && <p className="px-4 py-6 text-slate-500">กำลังโหลด…</p>
+          !error && <p className="py-6 text-slate-500">กำลังโหลด…</p>
         ) : (
-          <ul className="rows divide-y divide-line">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {list.map((b) => (
-              <li key={b.branch_id}>
-                <button
-                  className="flex w-full items-start justify-between gap-3 px-4 py-3 text-left"
-                  onClick={() => setEditing(b)}
-                >
-                  <div className="min-w-0">
-                    <p className={`font-semibold ${b.is_active ? '' : 'text-slate-400 line-through'}`}>
-                      {b.name}
-                      {b.is_main && <span className="ml-2 text-xs font-semibold text-brand">สาขาหลัก</span>}
-                    </p>
-                    <p className="text-sm text-slate-500">
-                      {b.vat_registered
-                        ? `จด VAT ${b.vat_rate}% · ${b.tax_id ?? 'ยังไม่มีเลขผู้เสียภาษี'} · ${branchLabel(b.branch_no)}`
-                        : 'ไม่ได้จด VAT'}
-                    </p>
-                    {b.receipt_address && <p className="truncate text-sm text-slate-500">{b.receipt_address}</p>}
-                  </div>
-                  <div className="shrink-0 text-right text-sm">
-                    {b.is_active ? (
-                      <span className="text-slate-500">พนักงาน {b.staff ?? 0} คน</span>
-                    ) : (
-                      <span className="font-semibold text-red-700">ปิดสาขา</span>
-                    )}
-                  </div>
-                </button>
-              </li>
+              <BranchBlock
+                key={b.branch_id}
+                branch={b}
+                totals={totals.get(b.branch_id)}
+                week={weeks.get(b.branch_id)}
+                canSend={!b.is_main && b.is_active}
+                onEdit={() => setEditing(b)}
+                onSend={() => setSending(b.branch_id)}
+              />
             ))}
           </ul>
         )}
 
-        <div className="space-y-2 px-4 pt-4 text-sm text-slate-500">
-          <p>สาขาใหม่ได้สินค้าทุกตัวในราคาเดียวกับสาขาหลัก และเริ่มที่สต็อก 0</p>
-          <p>
-            รับของเข้าให้สาขาไหน: ไปที่แท็บสต็อก เลือกสาขาด้านบน แล้วกด &quot;รับเข้า&quot; · พนักงานแต่ละคนอยู่ได้สาขาเดียว
-            ตั้งได้ที่แท็บผู้ใช้
-          </p>
-        </div>
+        <p className="pt-4 text-sm text-slate-600">
+          สาขาใหม่ได้สินค้าทุกตัวในราคาเดียวกับสาขาหลัก และเริ่มที่สต็อก 0 · เติมสต็อกให้สาขาอื่น
+          สต็อกของสาขาหลักจะลดลงเท่ากัน · พนักงานแต่ละคนอยู่ได้สาขาเดียว ตั้งได้ที่แท็บผู้ใช้
+        </p>
       </main>
 
       {editing && (
@@ -109,166 +128,128 @@ export default function BranchesPage() {
           onError={(msg) => toast.show(msg, 'error')}
         />
       )}
+      {sending && list && (
+        <TransferSheet
+          branches={list}
+          to={sending === 'any' ? null : sending}
+          onClose={() => setSending(null)}
+          onDone={(msg) => {
+            setSending(null);
+            toast.show(msg);
+            refresh();
+          }}
+          onError={(msg) => toast.show(msg, 'error')}
+        />
+      )}
       {toast.node}
     </>
   );
 }
 
-function BranchSheet({
-  branch,
-  main,
-  onClose,
-  onSaved,
-  onError,
-}: {
-  branch: Branch | null;
-  main: Branch | null;
-  onClose: () => void;
-  onSaved: (msg: string) => void;
-  onError: (msg: string) => void;
-}) {
-  // a new branch usually files VAT the same way as the main branch
-  const start = branch ?? main;
-  const [f, setF] = useState({
-    name: branch?.name ?? '',
-    is_active: branch?.is_active ?? true,
-    receipt_name: branch?.receipt_name ?? '',
-    receipt_address: branch?.receipt_address ?? '',
-    receipt_phone: branch?.receipt_phone ?? '',
-    receipt_footer: branch?.receipt_footer ?? '',
-    vat_registered: start?.vat_registered ?? false,
-    vat_rate: String(start?.vat_rate ?? 7),
-    tax_id: branch?.tax_id ?? '',
-    branch_no: branch?.branch_no && branch.branch_no !== '00000' ? branch.branch_no : '',
-    tax_invoice: branch?.tax_invoice ?? false,
-  });
-  const [busy, setBusy] = useState(false);
-
-  const text = (key: 'name' | 'receipt_name' | 'receipt_address' | 'receipt_phone' | 'receipt_footer', label: string, max: number, hint = '') => (
-    <label className="block text-sm text-slate-600">
-      {label}
-      <input
-        className="field mt-1"
-        value={f[key]}
-        maxLength={max}
-        placeholder={hint}
-        onChange={(e) => setF({ ...f, [key]: e.target.value })}
-      />
-    </label>
-  );
-  const check = (key: 'is_active' | 'vat_registered' | 'tax_invoice', label: string, hint: string, disabled = false) => (
-    <label className={`flex items-center justify-between gap-3 py-2.5 ${disabled ? 'opacity-50' : ''}`}>
-      <span>
-        <span className="block">{label}</span>
-        <span className="block text-xs text-slate-500">{hint}</span>
-      </span>
-      <input
-        type="checkbox"
-        className="h-5 w-5 shrink-0 accent-brand"
-        checked={f[key]}
-        disabled={disabled}
-        onChange={(e) => setF({ ...f, [key]: e.target.checked })}
-      />
-    </label>
-  );
-
-  const save = async () => {
-    if (!f.name.trim()) return onError('กรุณาใส่ชื่อสาขา');
-    const rate = Number(f.vat_rate);
-    if (!f.vat_rate.trim() || !Number.isFinite(rate) || rate < 0 || rate > 30) return onError('อัตรา VAT ไม่ถูกต้อง');
-    setBusy(true);
-    try {
-      await saveBranch({
-        branch_id: branch?.branch_id ?? null,
-        name: f.name.trim(),
-        is_active: branch?.is_main ? true : f.is_active,
-        receipt_name: f.receipt_name.trim(),
-        receipt_address: f.receipt_address.trim(),
-        receipt_phone: f.receipt_phone.trim(),
-        receipt_footer: f.receipt_footer.trim(),
-        vat_registered: f.vat_registered,
-        vat_rate: rate,
-        tax_id: f.tax_id.trim(),
-        branch_no: f.branch_no.trim(),
-        tax_invoice: f.vat_registered && f.tax_invoice,
-      });
-      onSaved(branch ? 'บันทึกสาขาแล้ว' : `เพิ่มสาขา ${f.name.trim()} แล้ว`);
-    } catch (e) {
-      onError(errorText(e));
-      setBusy(false);
-    }
-  };
-
+function Stat({ label, value, strong, tone = '' }: { label: string; value: string; strong?: boolean; tone?: string }) {
   return (
-    <Sheet
-      title={branch ? branch.name : 'เพิ่มสาขา'}
-      onClose={onClose}
-      footer={
-        <button className="btn-primary w-full" disabled={busy} onClick={save}>
-          {busy ? 'กำลังบันทึก…' : 'บันทึก'}
-        </button>
-      }
-    >
-      <div className="space-y-3">
-        {text('name', 'ชื่อสาขา', 60, 'เช่น สาขาตลาด')}
-        {branch &&
-          !branch.is_main &&
-          check('is_active', 'เปิดสาขานี้', 'ปิดแล้วพนักงานของสาขานี้เข้าแอพไม่ได้ ยอดเก่ายังดูได้ในสรุป')}
+    <div className="min-w-0 px-3 py-3">
+      <p className="truncate text-xs text-slate-500">{label}</p>
+      <p className={`truncate tabular-nums ${strong ? 'text-lg font-bold' : 'font-semibold'} ${tone}`}>{value}</p>
+    </div>
+  );
+}
 
-        <h3 className="group-label px-0 pt-2">ใบเสร็จของสาขานี้</h3>
-        {text('receipt_name', 'ชื่อบนใบเสร็จ', 80, 'ไม่ใส่ = ใช้ชื่อร้าน')}
-        {text('receipt_address', 'ที่อยู่', 200)}
-        {text('receipt_phone', 'เบอร์โทร', 40)}
-        {text('receipt_footer', 'ข้อความท้ายใบเสร็จ', 200, 'เช่น ขอบคุณที่อุดหนุน')}
-
-        <h3 className="group-label px-0 pt-2">ภาษีของสาขานี้</h3>
-        {check('vat_registered', 'สาขานี้จด VAT', 'ราคาขายรวม VAT แล้ว ระบบจะแยกภาษีให้ทุกบิล')}
-        <label className="block text-sm text-slate-600">
-          เลขประจำตัวผู้เสียภาษี 13 หลัก
-          <input
-            className="field mt-1"
-            inputMode="numeric"
-            value={f.tax_id}
-            maxLength={17}
-            onChange={(e) => setF({ ...f, tax_id: e.target.value.replace(/[^0-9-]/g, '') })}
-          />
-        </label>
-        <div className="flex gap-3">
-          <label className="block flex-1 text-sm text-slate-600">
-            เลขสาขา (กรมสรรพากร)
-            <input
-              className="field mt-1"
-              inputMode="numeric"
-              value={f.branch_no}
-              maxLength={5}
-              placeholder="ว่าง = สำนักงานใหญ่"
-              onChange={(e) => setF({ ...f, branch_no: e.target.value.replace(/\D/g, '') })}
-            />
-          </label>
-          <label className="block w-28 text-sm text-slate-600">
-            อัตรา VAT %
-            <input
-              className="field mt-1"
-              inputMode="decimal"
-              value={f.vat_rate}
-              maxLength={5}
-              onChange={(e) => setF({ ...f, vat_rate: e.target.value.replace(/[^0-9.]/g, '') })}
-            />
-          </label>
+function BranchBlock({
+  branch: b,
+  totals: t,
+  week,
+  canSend,
+  onEdit,
+  onSend,
+}: {
+  branch: Branch;
+  totals?: BranchTotals;
+  week?: Bar[];
+  canSend: boolean;
+  onEdit: () => void;
+  onSend: () => void;
+}) {
+  return (
+    <li className={`card flex flex-col transition-colors hover:border-brand ${b.is_active ? '' : 'opacity-60'}`}>
+      <Link href={`/branches/${b.branch_id}`} className="block flex-1 p-4 active:bg-brand-soft">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className={`truncate text-lg font-bold ${b.is_active ? '' : 'line-through'}`}>{b.name}</p>
+            <p className="text-xs text-slate-500">
+              {b.is_main ? (
+                <span className="bg-brand-soft px-1.5 py-0.5 font-semibold text-brand">สาขาหลัก · คลังสินค้า</span>
+              ) : b.is_active ? (
+                `พนักงาน ${b.staff ?? 0} คน`
+              ) : (
+                <span className="font-semibold text-red-700">ปิดสาขา</span>
+              )}
+            </p>
+          </div>
+          <span aria-hidden className="pt-1 text-slate-400">
+            ›
+          </span>
         </div>
-        {check(
-          'tax_invoice',
-          'พิมพ์ใบกำกับภาษีอย่างย่อ',
-          'เปิดเมื่อกรมสรรพากรอนุมัติเครื่อง POS ของสาขานี้แล้วเท่านั้น ถ้ายังไม่เปิด บิลจะพิมพ์เป็นใบเสร็จรับเงิน',
-          !f.vat_registered
+
+        <div className="mt-3 flex items-end justify-between gap-3">
+          <div>
+            <p className="text-xs text-slate-500">ยอดขายวันนี้</p>
+            <p className="text-2xl font-bold tabular-nums">{t ? baht(t.revenue) : '—'}</p>
+          </div>
+          {t && (
+            <p className="text-right text-sm text-slate-500 tabular-nums">
+              {t.bills} บิล
+              <br />
+              กำไร <span className={t.profit < 0 ? 'text-red-600' : 'text-ink'}>{baht(t.profit)}</span>
+            </p>
+          )}
+        </div>
+
+        {b.is_active && (
+          <div className="mt-4">
+            <p className="mb-4 text-xs text-slate-500">7 วันล่าสุด</p>
+            {week ? (
+              week.length ? (
+                <BarChart bars={week} height={56} compact title={`ยอดขาย 7 วันของ${b.name}`} />
+              ) : (
+                <p className="h-[76px] text-sm text-slate-400">ดูกราฟไม่ได้</p>
+              )
+            ) : (
+              <div className="h-[76px] animate-pulse bg-canvas" />
+            )}
+          </div>
         )}
-        {!branch && (
-          <p className="text-xs text-slate-500">
-            สินค้าทุกตัวจะขายที่สาขานี้ในราคาเดียวกับสาขาหลัก เปลี่ยนราคาได้ที่ &quot;ราคาแต่ละสาขา&quot;
-          </p>
+
+        {t && t.products !== undefined && (
+          <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3 text-sm">
+            <div>
+              <dt className="text-xs text-slate-500">มูลค่าสต็อก</dt>
+              <dd className="font-semibold tabular-nums">{baht(t.stock_value ?? 0)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">ใกล้หมด</dt>
+              <dd className={`font-semibold tabular-nums ${t.low_items ? 'text-amber-600' : ''}`}>{t.low_items ?? 0}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">หมด</dt>
+              <dd className={`font-semibold tabular-nums ${t.out_items ? 'text-red-600' : ''}`}>{t.out_items ?? 0}</dd>
+            </div>
+          </dl>
         )}
-        <p className="text-xs text-slate-500">มือถือจะใช้ค่าใหม่หลังเปิดแอพครั้งถัดไป</p>
+      </Link>
+      <div className="flex border-t border-line text-sm font-semibold">
+        <button className="flex-1 py-2.5 text-slate-600 transition-colors hover:bg-canvas hover:text-brand" onClick={onEdit}>
+          ตั้งค่า
+        </button>
+        {canSend && (
+          <button
+            className="flex-1 border-l border-line py-2.5 text-brand transition-colors hover:bg-brand hover:text-white"
+            onClick={onSend}
+          >
+            เติมสต็อก
+          </button>
+        )}
       </div>
-    </Sheet>
+    </li>
   );
 }

@@ -1,9 +1,11 @@
 @import "tailwindcss";
 
 /*
- * Look: a shop ledger, not a dashboard. White paper, dark ink, thin rules
- * between rows, one green for actions. No cards, no shadows, no pills,
- * no icons sitting in boxes, square corners everywhere.
+ * Look (v11): 60-30-10.
+ *   60  soft gray canvas behind everything, easy on the eyes all day
+ *   30  white surfaces (lists, blocks, bars) with dark ink text
+ *   10  one green, only on what you can press or what is chosen
+ * Thin rules, square corners, no shadows, no icons sitting in boxes.
  */
 @theme {
   /* System fonts only: nothing to download. Thai falls back to the phone's own Thai font. */
@@ -11,7 +13,9 @@
   --color-ink: #17191c;
   --color-line: #e3e3df;
   --color-brand: #1f6b40;
-  --color-brand-soft: #eef4ef;
+  --color-brand-dark: #17542f;
+  --color-brand-soft: #e6f1ea;
+  --color-canvas: #eceef1;
 }
 
 html {
@@ -20,12 +24,18 @@ html {
 }
 
 body {
-  @apply bg-white font-sans text-ink antialiased;
+  @apply bg-canvas font-sans text-ink antialiased;
 }
 
 /* Phones zoom into inputs under 16px; keep inputs at 16px. */
 input, select, textarea {
   font-size: 16px;
+}
+
+/* Keyboard focus: a clear green outline on anything you can press. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
 }
 
 input[type="number"]::-webkit-inner-spin-button,
@@ -35,43 +45,62 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 @utility field {
-  @apply w-full rounded-none border border-line bg-white px-3 py-2.5 outline-none focus:border-ink;
+  @apply w-full rounded-none border border-line bg-white px-3 py-2.5 outline-none transition-colors hover:border-slate-400 focus:border-brand focus:ring-2 focus:ring-brand/20;
 }
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-none px-4 py-3 font-semibold disabled:opacity-40;
+  @apply inline-flex items-center justify-center gap-2 rounded-none px-4 py-3 font-semibold transition-colors disabled:opacity-40;
 }
 
 @utility btn-primary {
-  @apply btn bg-brand text-white active:bg-ink;
+  @apply btn bg-brand text-white hover:bg-brand-dark active:bg-ink;
 }
 
 @utility btn-ghost {
-  @apply btn border border-ink text-ink active:bg-brand-soft;
+  @apply btn border border-ink bg-white text-ink hover:border-brand hover:text-brand active:bg-brand-soft;
 }
 
 /* A bare icon you can tap: no box, no background. */
 @utility icon-btn {
-  @apply inline-flex items-center justify-center p-2 text-ink active:text-brand disabled:opacity-30;
+  @apply inline-flex items-center justify-center p-2 text-ink transition-colors hover:text-brand active:text-brand disabled:opacity-30;
 }
 
 /* A list of rows: a rule above, rules between, a rule below. */
 @utility rows {
-  @apply border-y border-line;
+  @apply border-y border-line bg-white;
 }
 
 /* Text tabs used for filters: the chosen one is underlined. */
 @utility tab {
-  @apply shrink-0 border-b-2 border-transparent px-1 py-1.5 text-sm text-slate-500;
+  @apply shrink-0 border-b-2 border-transparent px-1 py-1.5 text-sm text-slate-500 transition-colors hover:text-ink;
 }
 
 @utility tab-on {
-  @apply border-ink font-semibold text-ink;
+  @apply border-brand font-semibold text-ink;
 }
 
 /* Section label inside a list, e.g. a category name. */
 @utility group-label {
   @apply px-4 pb-1 pt-4 text-xs font-semibold tracking-wide text-slate-500;
+}
+
+/* A white block on the gray canvas (v11). */
+@utility card {
+  @apply border border-line bg-white;
+}
+
+/* A block you can press: lights up green on hover, focus and touch. */
+@utility card-link {
+  @apply card block w-full text-left transition-colors hover:border-brand active:bg-brand-soft;
+}
+
+/* Small switch-like choices in a row (ranges, tabs on a block). */
+@utility seg {
+  @apply border border-line bg-white px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-brand hover:text-brand;
+}
+
+@utility seg-on {
+  @apply border-brand bg-brand text-white hover:text-white;
 }
 
 /* Printing a tax invoice: only the invoice, on plain paper. */

@@ -32,6 +32,9 @@
 --     branch; each branch has its own receipt and tax details. Staff work
 --     at one branch; the main branch runs products, prices and stock for
 --     all. Calls take p_branch (null = the caller's own branch).
+--   * v11: the main branch is also the shop's store room. Stock sent to
+--     another branch (transfer_stock) leaves the main branch's stock and
+--     arrives at the other branch, both logged in stock_movements.
 -- =====================================================================
 
 create table if not exists products (
@@ -94,9 +97,11 @@ alter table stock_movements add column if not exists balance   numeric(12,3);
 alter table stock_movements add column if not exists unit_cost numeric(12,2);
 -- Reasons: sale/void/refund (from sales), receive, adjust (stock count), create (first stock),
 -- and stock taken out: waste (spoiled/expired), use (own use), lost, return (back to supplier).
+-- v11: transfer_out (sent from the main branch) and transfer_in (arrived at another branch).
 alter table stock_movements drop constraint if exists stock_movements_reason_check;
 alter table stock_movements add constraint stock_movements_reason_check
-  check (reason in ('sale', 'void', 'refund', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return'));
+  check (reason in ('sale', 'void', 'refund', 'receive', 'adjust', 'create', 'waste', 'use', 'lost', 'return',
+                    'transfer_out', 'transfer_in'));
 
 -- Added in v4: product photo (public URL in Supabase Storage).
 alter table products add column if not exists image_url text;
@@ -1534,6 +1539,116 @@ begin
   return v_count;
 end $$;
 
+-- v11 transfer_stock: the main branch sends goods to another branch. Each
+-- line leaves the main branch's stock (never below zero) and arrives at
+-- p_to at the main branch's cost. All or nothing.
+-- p_items: [{"product_id": 1, "quantity": 12}, ...]
+-- p_client_id: made once by the screen; sending the same one again (a lost
+-- answer on a weak connection) moves nothing twice and returns the first count.
+create table if not exists stock_transfers (
+  client_id  uuid primary key,
+  store_id   bigint not null references stores (store_id),
+  to_branch  bigint not null references branches (branch_id),
+  lines      integer not null,
+  created_by uuid,
+  created_at timestamptz not null default now()
+);
+alter table stock_transfers enable row level security;
+
+drop function if exists transfer_stock(bigint, jsonb, text);
+create or replace function transfer_stock(p_to bigint, p_items jsonb, p_note text default null, p_client_id uuid default null)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  v_me    staff := private.need('receive');
+  v_main  bigint;
+  v_dest  branches%rowtype;
+  v_note  text := private.clean(p_note, 300, 'หมายเหตุ');
+  v_item  record;
+  v_from  branch_stock%rowtype;
+  v_to    branch_stock%rowtype;
+  v_prod  products%rowtype;
+  v_qty   numeric;
+  v_left  numeric;
+  v_got   numeric;
+  v_count integer := 0;
+  v_done  integer;
+begin
+  if p_client_id is not null then
+    -- one at a time per id, so a quick double press waits for the first
+    perform pg_advisory_xact_lock(hashtext('transfer'), hashtext(p_client_id::text));
+    select lines into v_done from stock_transfers where client_id = p_client_id and store_id = v_me.store_id;
+    if found then
+      return v_done;
+    end if;
+  end if;
+  select branch_id into v_main from branches where store_id = v_me.store_id and is_main;
+  select * into v_dest from branches where branch_id = p_to and store_id = v_me.store_id;
+  if not found then
+    raise exception 'ไม่พบสาขานี้';
+  end if;
+  if v_dest.is_main then
+    raise exception 'เลือกสาขาปลายทางที่ไม่ใช่สาขาหลัก';
+  end if;
+  if not v_dest.is_active then
+    raise exception 'สาขานี้ปิดอยู่';
+  end if;
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'ไม่มีรายการที่จะส่ง';
+  end if;
+  if jsonb_array_length(p_items) > 300 then
+    raise exception 'รายการมากเกินไป';
+  end if;
+  -- every line on its own must be a real amount (no minus lines netted away)
+  perform private.check_qty(case when round((e->>'quantity')::numeric, 3) > 0 then (e->>'quantity')::numeric else 0 end)
+  from jsonb_array_elements(p_items) e;
+  for v_item in
+    select (e->>'product_id')::bigint as product_id, sum(round((e->>'quantity')::numeric, 3)) as quantity
+    from jsonb_array_elements(p_items) e
+    group by 1
+    order by 1   -- same order every time, so two transfers never deadlock
+  loop
+    v_qty := private.check_qty(v_item.quantity);
+    select * into v_prod from products where product_id = v_item.product_id and store_id = v_me.store_id;
+    if not found then
+      raise exception 'ไม่พบสินค้า';
+    end if;
+    if not v_prod.is_active or not v_prod.track_stock then
+      raise exception '% ไม่ได้นับสต็อก ส่งไม่ได้', v_prod.name;
+    end if;
+    select * into v_from from branch_stock
+    where product_id = v_item.product_id and branch_id = v_main for update;
+    select * into v_to from branch_stock
+    where product_id = v_item.product_id and branch_id = p_to for update;
+    if v_from.product_id is null or v_to.product_id is null then
+      raise exception 'ไม่พบสินค้า';
+    end if;
+    if not v_to.is_sold then
+      raise exception '% ไม่ได้ขายที่ % เปิดขายก่อนที่หน้าราคาแต่ละสาขา', v_prod.name, v_dest.name;
+    end if;
+    if v_from.stock_quantity < v_qty then
+      raise exception '% ที่สาขาหลักเหลือไม่พอ (เหลือ %)', v_prod.name, v_from.stock_quantity;
+    end if;
+    update branch_stock set stock_quantity = stock_quantity - v_qty, updated_at = now()
+    where product_id = v_item.product_id and branch_id = v_main
+    returning stock_quantity into v_left;
+    update branch_stock set stock_quantity = stock_quantity + v_qty, cost_price = v_from.cost_price, updated_at = now()
+    where product_id = v_item.product_id and branch_id = p_to
+    returning stock_quantity into v_got;
+    insert into stock_movements (store_id, branch_id, product_id, change, reason, note, balance, unit_cost, created_by)
+    values (v_me.store_id, v_main, v_item.product_id, -v_qty, 'transfer_out',
+            concat_ws(' · ', 'ส่งไป ' || v_dest.name, v_note), v_left, v_from.cost_price, v_me.user_id),
+           (v_me.store_id, p_to, v_item.product_id, v_qty, 'transfer_in',
+            concat_ws(' · ', 'รับจากสาขาหลัก', v_note), v_got, v_from.cost_price, v_me.user_id);
+    v_count := v_count + 1;
+  end loop;
+  if p_client_id is not null then
+    insert into stock_transfers (client_id, store_id, to_branch, lines, created_by)
+    values (p_client_id, v_me.store_id, p_to, v_count, v_me.user_id);
+  end if;
+  return v_count;
+end $$;
+
 -- adjust_stock: set stock to the counted amount (stock take).
 drop function if exists adjust_stock(bigint, numeric, text);
 create or replace function adjust_stock(
@@ -2725,9 +2840,19 @@ begin
     select jsonb_agg(jsonb_build_object(
       'branch_id', b.branch_id, 'name', b.name, 'is_main', b.is_main, 'is_active', b.is_active,
       'bills', x.bills, 'revenue', x.revenue, 'cost', x.cost, 'profit', x.revenue - x.cost,
-      'cash', x.cash, 'transfer', x.transfer, 'refunds', x.refunds
+      'cash', x.cash, 'transfer', x.transfer, 'refunds', x.refunds,
+      -- v11: what the branch holds right now
+      'products', k.products, 'stock_value', k.stock_value, 'low_items', k.low_items, 'out_items', k.out_items
     ) order by not b.is_main, b.name)
     from branches b
+    cross join lateral (
+      select count(*)::int as products,
+             coalesce(round(sum(greatest(bs.stock_quantity, 0) * bs.cost_price), 2), 0) as stock_value,
+             (count(*) filter (where bs.stock_quantity > 0 and bs.stock_quantity <= bs.low_stock_at))::int as low_items,
+             (count(*) filter (where bs.stock_quantity <= 0))::int as out_items
+      from branch_stock bs join products p on p.product_id = bs.product_id
+      where bs.branch_id = b.branch_id and bs.is_sold and p.is_active and p.track_stock
+    ) k
     cross join lateral (
       select coalesce(sum(e.bills), 0)::int as bills, coalesce(sum(e.revenue), 0) as revenue,
              coalesce(sum(e.cost), 0) as cost, coalesce(sum(e.cash), 0) as cash,
@@ -2768,7 +2893,8 @@ returns table (
   removed        numeric,
   removed_value  numeric,
   adjusted       numeric,
-  closing        numeric
+  closing        numeric,
+  transferred    numeric
 )
 language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
@@ -2796,7 +2922,9 @@ begin
       coalesce(-sum(sm.change * coalesce(sm.unit_cost, 0)) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
                                          and sm.reason in ('waste', 'use', 'lost', 'return')), 0) as removed_value,
       coalesce(sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
-                                        and sm.reason = 'adjust'), 0) as adjusted
+                                        and sm.reason = 'adjust'), 0) as adjusted,
+      coalesce(sum(sm.change) filter (where sm.created_at >= b.t0 and sm.created_at < b.t1
+                                        and sm.reason in ('transfer_in', 'transfer_out')), 0) as transferred
     from stock_movements sm cross join bounds b
     where sm.store_id = v_me.store_id and (v_br is null or sm.branch_id = v_br) and sm.created_at >= b.t0
     group by sm.product_id
@@ -2816,7 +2944,7 @@ begin
          q.stock_quantity - coalesce(m.after_end, 0) - coalesce(m.in_range, 0),
          coalesce(m.received, 0), round(coalesce(m.received_value, 0), 2), coalesce(m.sold, 0),
          coalesce(m.removed, 0), round(coalesce(m.removed_value, 0), 2), coalesce(m.adjusted, 0),
-         q.stock_quantity - coalesce(m.after_end, 0)
+         q.stock_quantity - coalesce(m.after_end, 0), coalesce(m.transferred, 0)
   from products p
   join q on q.product_id = p.product_id
   left join m on m.product_id = p.product_id
@@ -2946,7 +3074,7 @@ begin
                         'shift_open', 'shift_cash', 'shift_close', 'shifts_of_day',
                         'sales_of_day', 'income_summary', 'stock_report', 'product_sales',
                         'refund_sale', 'branch_list', 'save_branch', 'price_table', 'save_branch_prices',
-                        'branch_summary')
+                        'branch_summary', 'transfer_stock')
   loop
     execute format('revoke execute on function %s from public', f);
     if exists (select 1 from pg_roles where rolname = 'anon') then
@@ -3020,6 +3148,7 @@ begin
     grant execute on function price_table() to authenticated;
     grant execute on function save_branch_prices(jsonb) to authenticated;
     grant execute on function branch_summary(date, date) to authenticated;
+    grant execute on function transfer_stock(bigint, jsonb, text, uuid) to authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant usage on schema private to service_role;

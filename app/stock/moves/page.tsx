@@ -8,13 +8,14 @@ import { listMoves } from '@/lib/api';
 import { UNIT_LABELS, addDays, baht, dayLabel, errorText, todayTH } from '@/lib/format';
 import type { MoveReason, StockMove } from '@/types/database';
 
-type Kind = 'all' | 'in' | 'sale' | 'out' | 'adjust';
+type Kind = 'all' | 'in' | 'sale' | 'out' | 'adjust' | 'transfer';
 const KINDS: { key: Kind; label: string; reasons?: MoveReason[] }[] = [
   { key: 'all', label: 'ทั้งหมด' },
   { key: 'in', label: 'รับเข้า', reasons: ['receive', 'create'] },
   { key: 'sale', label: 'ขาย', reasons: ['sale', 'void', 'refund'] },
   { key: 'out', label: 'เอาออก', reasons: ['waste', 'use', 'lost', 'return'] },
   { key: 'adjust', label: 'ปรับยอด', reasons: ['adjust'] },
+  { key: 'transfer', label: 'โอนสาขา', reasons: ['transfer_out', 'transfer_in'] },
 ];
 const RANGES = [
   { days: 1, label: 'วันเดียว' },
