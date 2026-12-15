@@ -1,29 +1,28 @@
-# คู่มือส่งมอบระบบ stock&sales สำหรับ Developer
+# คู่มือระบบ stock&sales สำหรับ Developer (ติดตั้งเองตั้งแต่ศูนย์)
 
-อัปเดตล่าสุด 15 ธ.ค. 2026 · ฉบับแก้ไขได้ (Claude Doc) อยู่กับ Rene ไฟล์นี้เป็นสำเนาในรีโป
+ฉบับวันที่ 15 ธ.ค. 2026
 
 ## สรุป
 
-ระบบนี้คือ POS ขายหน้าร้านและจัดการสต็อกสำหรับร้านของชำไทยขนาดเล็ก (หลายสาขาได้) มี 3 ส่วนที่ใช้ฐานข้อมูลเดียวกัน: เว็บหลังร้าน (Next.js บน Vercel), แอป Android หน้าร้าน (Flutter) และฐานข้อมูล Supabase (Postgres) ที่เก็บกฎธุรกิจทั้งหมดไว้ในฟังก์ชัน SQL
+ระบบนี้คือ POS ขายหน้าร้านและจัดการสต็อกสำหรับร้านของชำไทยขนาดเล็ก (หลายสาขาได้) มี 3 ส่วนที่ใช้ฐานข้อมูลเดียวกัน: เว็บหลังร้าน (Next.js), แอป Android หน้าร้าน (Flutter) และฐานข้อมูล Supabase (Postgres) ที่เก็บกฎธุรกิจทั้งหมดไว้ในฟังก์ชัน SQL
 
-สิ่งที่ต้องส่งมอบให้ developer คนใหม่มี 5 อย่าง:
+สิ่งที่ได้รับเป็นซอร์สโค้ดเปล่า ไม่ผูกกับบัญชีหรือเซิร์ฟเวอร์ของผู้พัฒนาเดิม:
 
-1. **โค้ด**: รีโป GitHub `SuraSuri123/nextjs-boilerplate` (branch `main`, ล่าสุด PR #24) มีทั้งเว็บ แอป (`mobile/`) schema (`supabase/schema.sql` v11b) เทสต์ และ CI
-2. **ฐานข้อมูล**: Supabase project `GroceryStore` (ref `wottlcasgqhrcupiamxa`) พร้อมข้อมูลจริงของร้าน และ Edge Function `admin-users`
-3. **การ deploy**: Vercel project ของเว็บ, GitHub Actions ที่ build และเซ็น APK, GitHub Releases ที่ใช้แจก APK
-4. **ความลับ (secrets)**: Android signing keystore + รหัสผ่าน, Supabase secret/service key, Cloudflare Turnstile secret ส่งมอบแยกทางที่ปลอดภัย ไม่ใส่ในเอกสารหรือรีโป
-5. **ความรู้**: เอกสารนี้ + `AGENTS.md` + `README.md` ในรีโป (สำเนาในรีโปคือ docs/HANDOFF.md) ส่วนไฟล์ SQL/คู่มือเก่าแต่ละเวอร์ชันเป็นแค่ประวัติ (schema.sql ใน main คือเวอร์ชันล่าสุดครบ) Rene เก็บไว้ในโฟลเดอร์โปรเจกต์ `stock-web/v*/`
+1. **ไม่มี** ประวัติ git, ข้อมูลร้าน, บัญชีผู้ใช้, รหัสผ่าน, signing key หรือ URL/key ของ Supabase เดิม ค่าที่ต้องใส่เองเป็น placeholder ทั้งหมด (`YOUR-...`)
+2. **ต้องสมัครและตั้งค่าเอง**: GitHub repo, Supabase project, โฮสต์เว็บ (แนะนำ Vercel) + โดเมน, Cloudflare Turnstile (ถ้าต้องการกันบอท), Android signing key ของตัวเอง
+3. ทำตามหัวข้อ "ติดตั้งตั้งแต่ศูนย์" ทีละขั้นแล้วจะได้ระบบที่ใช้งานได้ครบ ร้านเริ่มจากข้อมูลว่าง
+4. ไม่มีความช่วยเหลือหรือบริการต่อเนื่องจากผู้พัฒนาเดิม เอกสารนี้ + `AGENTS.md` + เทสต์ในโค้ดคือแหล่งความรู้ทั้งหมด
 
 ## ภาพรวมระบบและสถาปัตยกรรม
 
 ```mermaid
 flowchart TB
   GH["GitHub<br/>โค้ด + Actions (CI, build APK)<br/>APK แจกที่ Releases"]
-  WEB["เว็บหลังร้าน<br/>Next.js 16 บน Vercel<br/>เจ้าของร้านเท่านั้น"]
+  WEB["เว็บหลังร้าน<br/>Next.js 16 (เช่น Vercel)<br/>เจ้าของร้านเท่านั้น"]
   APP["แอปหน้าร้าน<br/>Flutter Android<br/>พนักงาน ขายออฟไลน์ได้"]
   GH -- deploy --> WEB
   GH -- APK --> APP
-  subgraph SB["Supabase project GroceryStore"]
+  subgraph SB["Supabase project ของคุณ"]
     AUTH["Auth<br/>อีเมล / username+PIN<br/>Turnstile CAPTCHA"]
     RPC["RPC (PostgREST)<br/>ฟังก์ชันใน schema.sql<br/>เช็คสิทธิ์ + rate limit"]
     ST["Storage<br/>bucket product-images"]
@@ -93,11 +92,11 @@ flowchart TB
 | FR-11 | VAT: ตั้งเลขผู้เสียภาษี (ตรวจ checksum 13 หลัก) เลขสาขา อัตรา ลงทะเบียนเครื่อง POS ออก/ยกเลิกใบกำกับเต็มรูป รายงานภาษีขายรายเดือนต่อสาขา | web |
 | FR-12 | ภาพรวมในแอป: KPI 6 ช่องเทียบช่วงก่อน กราฟยอดขาย รีเฟรชทุก 15 วินาทีเมื่อเปิดหน้าอยู่และออนไลน์ | app |
 | FR-13 | ธีมมืด (dark mode) ในแอป | app |
-| FR-14 | ติดตั้ง APK จากลิงก์ถาวร `releases/latest/download/stock-app.apk` และอัปเดตทับได้โดยไม่ต้องถอนแอป | app |
+| FR-14 | ติดตั้ง APK จากลิงก์ GitHub Release ล่าสุด และอัปเดตทับได้โดยไม่ต้องถอนแอป (เซ็นด้วย key เดิมเสมอ) | app |
 
 ## Non-functional requirements
 
-เจ้าของให้ความสำคัญ 3 อย่างเรียงตามนี้: เร็ว แม่นยำ เบา งานใหม่ทุกชิ้นต้องผ่านข้อกำหนดด้านล่าง
+เจ้าของร้านให้ความสำคัญ 3 อย่างเรียงตามนี้: เร็ว แม่นยำ เบา งานใหม่ทุกชิ้นต้องผ่านข้อกำหนดด้านล่าง
 
 | รหัส | ด้าน | ข้อกำหนด |
 | --- | --- | --- |
@@ -110,11 +109,11 @@ flowchart TB
 | NFR-07 | ความปลอดภัย | RLS เปิดทุกตาราง ไม่มี grant ตรงให้ `anon`/`authenticated` อ่าน/เขียนผ่าน RPC เท่านั้น ทุกฟังก์ชันเช็กสิทธิ์ด้วย `private.need()` และ `store_id` rate limit 240/นาที/ผู้ใช้ 600/นาที/IP ผ่าน `private.check_request` secret key อยู่ฝั่ง server เท่านั้น |
 | NFR-08 | อัปเดตไม่สะดุด | `schema.sql` รันซ้ำบนฐานข้อมูลจริงได้เสมอโดยข้อมูลไม่หาย APK เก่าต้องยังขายได้หลังอัปเดต schema (พารามิเตอร์ใหม่ต้องมีค่า default) |
 | NFR-09 | หน้าตา | ห้ามดูเหมือน AI ทำ ห้ามลอกหน้าตาแอปอื่น (เช่น Loyverse) เว็บ: พื้นเทา `#eceef1` 60% บล็อกขาว+ตัวอักษร `#17191c` 30% เขียว `#1f6b40` 10% เฉพาะสิ่งที่กดได้ มุมเหลี่ยม ไม่มีเงา |
-| NFR-10 | ค่าใช้จ่าย | อยู่ใน free tier ได้ (Supabase Free, Vercel Hobby, GitHub Actions ฟรีเพราะรีโป public) |
+| NFR-10 | ค่าใช้จ่าย | เริ่มใน free tier ได้ (Supabase Free, GitHub Free) ร้านจริงดูหัวข้อ "บริการที่ต้องสมัครเอง" ห้ามเพิ่มบริการที่มีค่ารายเดือนโดยไม่จำเป็น |
 
 ## Tech stack และเวอร์ชัน
 
-เวอร์ชันตามไฟล์ใน `main` วันที่ 15 ธ.ค. 2026 อัปเกรดได้แต่ต้องให้ CI ผ่านทั้งหมดก่อน
+เวอร์ชันตามซอร์สชุดนี้ (15 ธ.ค. 2026) อัปเกรดได้แต่ต้องให้ CI ผ่านทั้งหมดก่อน
 
 | ส่วน | เทคโนโลยี | เวอร์ชัน | ไฟล์ที่กำหนด |
 | --- | --- | --- | --- |
@@ -133,48 +132,107 @@ flowchart TB
 
 เรื่องที่ต้องรู้ก่อนแก้โค้ด: Next.js 16 ใช้ `proxy.ts` แทน `middleware.ts` และมี breaking changes หลายจุด ให้อ่าน `node_modules/next/dist/docs/` ก่อนเขียน (ตามที่ `AGENTS.md` บอก)
 
-## การติดตั้งเพื่อพัฒนา (local setup)
+## ติดตั้งตั้งแต่ศูนย์
 
-แนะนำให้พัฒนากับฐานข้อมูลในเครื่องหรือ Supabase project แยก (dev) ห้ามทดสอบกับฐานข้อมูลจริงของร้าน
+ทำตามลำดับ 1 ถึง 8 ใช้เวลาราวครึ่งวัน สิ่งที่ต้องมีในเครื่อง: Node 22, Flutter 3.50.2, Java 21, Android SDK (ถ้าจะ build APK ในเครื่อง), Postgres 16 (`psql`, สำหรับรันเทสต์)
 
-สิ่งที่ต้องมี: Node 22, Postgres 16 (`psql`), Flutter 3.50.2, Java 21, Android SDK (ถ้าจะ build APK เอง), บัญชี Supabase สำหรับ dev
+### 1. ตั้งชื่อและตัวตนของแอป
 
-### ฐานข้อมูล dev
+ทำก่อนอย่างอื่น เพราะเปลี่ยนทีหลังแล้วเครื่องที่ลงแอปไปแล้วต้องถอนลงใหม่
 
-1. สร้าง Supabase project ใหม่สำหรับ dev
-2. SQL Editor → วาง `supabase/schema.sql` ทั้งไฟล์ → Run
-3. Authentication → ปิด sign-ups แล้วสร้างผู้ใช้เจ้าของ 1 คน (คนแรกที่ล็อกอินเว็บจะเป็น owner ผ่าน `claim_owner()`)
-4. Edge Functions → deploy `supabase/functions/admin-users/index.ts` ชื่อ `admin-users` ปิด Verify JWT และตั้ง secret `ALLOWED_ORIGINS` เป็น URL เว็บ dev (เช่น `http://localhost:3000`)
+- `mobile/android/app/build.gradle.kts`: เปลี่ยน `applicationId` (และ `namespace` ถ้าต้องการ) จาก `com.stocksales.stock_app` เป็นชื่อโดเมนของคุณกลับด้าน เช่น `com.yourshop.pos` ถ้าเปลี่ยน `namespace` ต้องย้ายโฟลเดอร์ `mobile/android/app/src/main/kotlin/...` และแก้บรรทัด `package` ใน `MainActivity.kt` ให้ตรง
+- ชื่อแอปที่แสดงบนมือถือ: `android:label` ใน `mobile/android/app/src/main/AndroidManifest.xml`
+- ชื่อเว็บ: `metadata` ใน `app/layout.tsx`
+- ไอคอนแอป: `mobile/android/app/src/main/res/mipmap-*`
 
-### เว็บ
+### 2. GitHub repo
+
+1. สร้าง repo ใหม่ของคุณ (แนะนำ private) แล้ว `git init`, `git add -A`, `git commit`, `git push` ซอร์สชุดนี้ขึ้นไป
+2. Settings → Actions: เปิดใช้ Actions (repo private ได้ Actions ฟรีราว 2,000 นาที/เดือน ใช้ราว 13 นาทีต่อ push)
+
+### 3. Supabase project
+
+1. สร้าง project ใหม่ที่ [supabase.com](https://supabase.com) เลือก region ใกล้ไทย (เช่น Singapore)
+2. SQL Editor → วางไฟล์ `supabase/schema.sql` ทั้งไฟล์ → Run (ไฟล์เดียวจบ ไม่ต้องรันเวอร์ชันเก่าไล่ลำดับ รันซ้ำได้)
+3. Authentication → Sign In / Providers → Email: **ปิด** "Allow new users to sign up" และปิด "Confirm email"
+4. Authentication → Users → Add user → ใส่อีเมลและรหัสผ่านของเจ้าของร้าน (เลือก Auto Confirm) คนแรกที่ล็อกอินเว็บจะได้เป็นเจ้าของร้านอัตโนมัติ (`claim_owner()`) จึงต้องให้เจ้าของจริงล็อกอินก่อนคนอื่น
+5. Project Settings → API Keys: จด Project URL และ publishable key (ใช้ในเว็บและแอป) ห้ามใช้ secret key ในเว็บหรือแอป
+6. Edge Functions → Deploy a new function → ชื่อ `admin-users` (ต้องชื่อนี้) → วางโค้ด `supabase/functions/admin-users/index.ts` → **ปิด** Verify JWT → Deploy หรือใช้ CLI: `supabase functions deploy admin-users --no-verify-jwt`
+7. Edge Functions → Secrets: ตั้ง `ALLOWED_ORIGINS` = URL เว็บของคุณ เช่น `https://pos.yourshop.com` (หลายค่าคั่นด้วย comma, ใส่ `http://localhost:3000` เพิ่มตอนพัฒนา) ถ้าไม่ตั้ง การเพิ่มพนักงานจากเว็บจะถูกปฏิเสธ
+
+### 4. เว็บบน Vercel + โดเมน
+
+1. Vercel → Add New Project → Import repo ของคุณ (framework Next.js ตรวจเจอเอง)
+2. Environment Variables (ทั้ง Production และ Preview): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (publishable key), `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (เว้นว่างได้ถ้ายังไม่ใช้ CAPTCHA)
+3. Deploy แล้ว Settings → Domains → เพิ่มโดเมนของคุณและตั้ง DNS ตามที่ Vercel บอก
+4. กลับไปแก้ `ALLOWED_ORIGINS` ใน Supabase ให้ตรงโดเมนจริง
+5. Vercel Hobby (ฟรี) ห้ามใช้เชิงพาณิชย์ตามเงื่อนไขของ Vercel ร้านค้าจริงควรใช้แผน Pro หรือโฮสต์อื่นที่รัน Next.js 16 ได้
+
+### 5. Cloudflare Turnstile (ไม่บังคับ แนะนำ)
+
+1. Cloudflare → Turnstile → Add widget → hostname = โดเมนเว็บของคุณ → ได้ site key และ secret key
+2. ใส่ site key ใน Vercel (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`) แล้ว redeploy
+3. ใส่ `CAPTCHA_URL` = `https://<โดเมนของคุณ>/captcha` ใน `mobile/supabase.json` แล้ว build APK ใหม่ ติดตั้งให้ทุกเครื่องก่อน
+4. ค่อยเปิด Supabase → Authentication → Attack Protection → CAPTCHA: provider = **Turnstile** + secret key ของ widget เดียวกัน ถ้าเปิดก่อนแอปทุกเครื่องอัปเดต ล็อกอินจะล้มด้วย `captcha_failed`
+
+### 6. Android signing key ของคุณเอง
+
+สร้างครั้งเดียวและเก็บไว้ตลอดอายุแอป ถ้าหาย เครื่องที่ลงแอปไปแล้วอัปเดตทับไม่ได้ ต้องถอนลงใหม่ (บิลออฟไลน์ที่ยังไม่ซิงค์จะหาย)
 
 ```
-cp .env.example .env.local   # ใส่ URL + publishable key ของ project dev
+keytool -genkeypair -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias stockapp
+base64 -w0 release.jks > release.jks.b64
+```
+
+- เก็บ `release.jks` + รหัสผ่านใน password manager และสำรองไว้อีกที่ ห้าม commit (`.gitignore` กันไว้แล้ว)
+- GitHub repo → Settings → Secrets and variables → Actions → New repository secret: `ANDROID_KEYSTORE_BASE64` (เนื้อหา `release.jks.b64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`stockapp`), `ANDROID_KEY_PASSWORD`
+
+### 7. ค่า Supabase ในแอป
+
+แก้ `mobile/supabase.json` (หรือตั้ง repo variables `SUPABASE_URL`, `SUPABASE_KEY` ใน GitHub ซึ่งจะทับค่าในไฟล์ตอน build):
+
+```
+{
+  "SUPABASE_URL": "https://<project-ref>.supabase.co",
+  "SUPABASE_KEY": "<publishable key>",
+  "CAPTCHA_URL": ""
+}
+```
+
+publishable key เป็นค่าสาธารณะ (ฝังใน APK และเว็บอยู่แล้ว) commit ได้ ความปลอดภัยจริงอยู่ที่ RLS และการเช็กสิทธิ์ในฟังก์ชัน SQL
+
+### 8. Build APK และเปิดร้าน
+
+1. push เข้า `main` หรือ Actions → Android APK → Run workflow
+2. build ที่เซ็นด้วย key ของคุณจะถูก publish เป็น GitHub Release `apk-<เลข run>` ลิงก์ดาวน์โหลดถาวร: `https://github.com/<owner>/<repo>/releases/latest/download/stock-app.apk` (repo private ต้องล็อกอิน GitHub ถึงโหลดได้ ถ้าจะแจกให้เครื่องร้านโดยไม่ล็อกอิน ให้โฮสต์ไฟล์ APK ที่อื่น เช่น Supabase Storage หรือเว็บของคุณ)
+3. ล็อกอินเว็บด้วยบัญชีเจ้าของ → หน้า สาขา: สาขาหลักถูกสร้างไว้แล้ว กด ตั้งค่า ใส่ชื่อร้าน ข้อมูลภาษี หัวใบเสร็จ → เพิ่มสินค้า → เพิ่มพนักงาน (username + PIN) ที่หน้า ผู้ใช้
+4. ลงแอปในเครื่องร้าน ล็อกอินด้วย username + PIN ของพนักงาน เปิดออนไลน์ 1 ครั้งก่อนใช้งานออฟไลน์
+
+### เครื่องพัฒนา (local)
+
+ใช้ Supabase project แยกสำหรับ dev ห้ามทดสอบกับฐานข้อมูลจริงของร้าน
+
+```
+cp .env.example .env.local        # ใส่ URL + publishable key ของ project dev
 npm install
-npm run dev                  # http://localhost:3000
+npm run dev                       # http://localhost:3000
 npm run lint && npx next build
-```
 
-### แอป
-
-```
 cd mobile
-cp supabase.json supabase.dev.json   # แก้ URL/KEY เป็น project dev อย่า commit
 flutter pub get
 flutter analyze && flutter test
-flutter run --dart-define-from-file=supabase.dev.json
-flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols --dart-define-from-file=supabase.json
+flutter run --dart-define-from-file=supabase.dev.json   # สำเนา supabase.json ที่ชี้ project dev (อย่า commit)
 ```
 
-### เทสต์ฐานข้อมูล (ต้องผ่านก่อนทุก PR)
+### เทสต์ฐานข้อมูล (ต้องผ่านก่อนทุก merge)
 
 ```
 export PGHOST=localhost PGPORT=5432 PGUSER=postgres PGPASSWORD=postgres
 supabase/tests/run.sh                          # ติดตั้งใหม่ (รัน schema 2 รอบ)
-supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจากเวอร์ชันก่อน
+supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก schema เวอร์ชันก่อนของคุณ
 ```
 
-`00_platform.sql` จำลอง role/schema ของ Supabase (anon, authenticated, service\_role, auth.uid()) จึงรันบน Postgres ธรรมดาได้ ตอนนี้มีราว 320 เทสต์
+`00_platform.sql` จำลอง role/schema ของ Supabase (anon, authenticated, service\_role, auth.uid()) จึงรันบน Postgres ธรรมดาได้ มีราว 320 เทสต์ เก็บสำเนา `schema.sql` ที่ใช้งานจริงทุกเวอร์ชันไว้ เพื่อใช้เทสต์การอัปเกรด
 
 ### ดูหน้าจอโดยไม่ใช้ Supabase จริง
 
@@ -182,33 +240,27 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 
 ## Env vars และ secrets
 
-ค่าที่เป็น public อยู่ในรีโปได้ ค่าที่เป็น secret ห้ามอยู่ในรีโป เอกสาร แชท หรืออีเมล เอกสารนี้จึงบอกแค่ชื่อและที่เก็บ ไม่มีค่าจริง
+ค่าที่เป็น public อยู่ในโค้ดได้ ค่าที่เป็น secret ห้ามอยู่ในโค้ด เอกสาร แชท หรืออีเมล ทุกค่าเป็นของคุณเองทั้งหมด
 
-| ชื่อ | ประเภท | อยู่ที่ | ใช้ทำอะไร |
+| ชื่อ | ประเภท | ตั้งที่ | ใช้ทำอะไร |
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | public | Vercel env, `.env.local` | URL ของ Supabase |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | public | Vercel env, `.env.local` | publishable key (ไม่ใช่ secret key) |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | public | Vercel env | site key ของ Cloudflare Turnstile (ว่าง = ไม่เช็ก bot) |
-| `SUPABASE_URL`, `SUPABASE_KEY`, `CAPTCHA_URL` | public | `mobile/supabase.json` (แทนที่ได้ด้วย GitHub repo variables `SUPABASE_URL`/`SUPABASE_KEY`) | ค่าที่ฝังใน APK |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | public | Vercel env | site key ของ Turnstile (ว่าง = ไม่เช็กบอท) |
+| `SUPABASE_URL`, `SUPABASE_KEY`, `CAPTCHA_URL` | public | `mobile/supabase.json` หรือ GitHub repo variables `SUPABASE_URL`/`SUPABASE_KEY` | ค่าที่ฝังใน APK |
 | `ANDROID_KEYSTORE_BASE64` | **secret** | GitHub repo secrets | keystore ที่เซ็น APK (base64) |
 | `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` | **secret** | GitHub repo secrets | รหัส keystore และ key |
-| `ANDROID_KEY_ALIAS` | secret (ไม่ลับมาก) | GitHub repo secrets | alias ของ key |
-| Supabase secret / service\_role key | **secret** | Supabase ใส่ให้ Edge Function อัตโนมัติ | สร้าง/แก้ผู้ใช้ Auth ห้ามอยู่ในเว็บหรือแอปเด็ดขาด |
-| `ALLOWED_ORIGINS` | config | Supabase → Edge Functions → Secrets | origin ที่เรียก `admin-users` ได้ (default คือ URL Vercel ปัจจุบัน) ต้องแก้เมื่อย้ายโดเมน |
-| Turnstile secret key | **secret** | Supabase → Authentication → Bot protection | ตรวจ CAPTCHA ฝั่ง server |
-| รหัสผ่านฐานข้อมูล Postgres | **secret** | Supabase → Database settings | เชื่อมต่อตรงหรือสำรองข้อมูล |
+| `ANDROID_KEY_ALIAS` | secret | GitHub repo secrets | alias ของ key |
+| Supabase secret / service\_role key | **secret** | Supabase ใส่ให้ Edge Function อัตโนมัติ | สร้าง/แก้บัญชีพนักงาน ห้ามอยู่ในเว็บหรือแอปเด็ดขาด |
+| `ALLOWED_ORIGINS` | config | Supabase → Edge Functions → Secrets | origin ที่เรียก `admin-users` ได้ (บังคับตั้ง) |
+| Turnstile secret key | **secret** | Supabase → Authentication → Attack Protection | ตรวจ CAPTCHA ฝั่ง server |
+| รหัสผ่านฐานข้อมูล Postgres | **secret** | Supabase → Database settings | `pg_dump` สำรองข้อมูล |
 
-**Android signing key สำคัญที่สุด** ถ้าหายหรือสร้างใหม่ ทุกเครื่องต้องถอนแอปแล้วลงใหม่ (บิลออฟไลน์ที่ยังไม่ซิงค์จะหาย) ตอนนี้ไฟล์ `.jks` และรหัสผ่านอยู่ในโฟลเดอร์โปรเจกต์ `stock-app/signing/` (รหัสเป็นไฟล์ข้อความ) วิธีส่งมอบที่แนะนำ:
-
-1. เก็บ `.jks` + รหัสใน password manager (เช่น Bitwarden/1Password) แชร์ให้ developer ใหม่ผ่านทางนั้น หรือส่งไฟล์และรหัสคนละช่องทาง
-2. เก็บสำเนาสำรองออฟไลน์อย่างน้อย 1 ที่ แล้วลบไฟล์ `passwords.txt` ออกจากโฟลเดอร์โปรเจกต์
-3. key ตัวนี้เปลี่ยนไม่ได้ถ้าไม่อยากให้ทุกเครื่องลงใหม่ ถ้าสงสัยว่าหลุด ให้สร้าง key ใหม่แล้ววางแผนให้ทุกเครื่องซิงค์บิลให้หมดก่อนถอนแอป
-
-หลังส่งมอบเสร็จ ให้ rotate สิ่งที่เปลี่ยนได้: Supabase secret key (แล้วรีดีพลอย Edge Function), รหัสฐานข้อมูล, Turnstile secret, รหัสผ่านบัญชีเจ้าของร้าน และ PIN ที่ developer เคยรู้
+ถ้า APK ถูก build โดยไม่มี 4 secret ของ Android จะได้ APK เซ็นด้วย debug key ซึ่งอัปเดตทับไม่ได้และจะไม่ถูก publish
 
 ## Database schema และลำดับ migration
 
-ระบบไม่มีไฟล์ migration แยก ทั้งฐานข้อมูลคือไฟล์เดียว `supabase/schema.sql` (ราว 3,200 บรรทัด) ที่รันซ้ำได้ การอัปเดตทุกครั้งคือวางไฟล์เวอร์ชันใหม่ทั้งไฟล์ใน SQL Editor แล้วกด Run ตรวจเมื่อ 15 ธ.ค. 2026 แล้ว: ฐานข้อมูลจริงมีฟังก์ชันของ v11b (`transfer_stock`, `private.carried`) ครบ ตรงกับ `main`
+ระบบไม่มีไฟล์ migration แยก ทั้งฐานข้อมูลคือไฟล์เดียว `supabase/schema.sql` (ราว 3,200 บรรทัด) ที่รันซ้ำได้ การอัปเดตทุกครั้งคือวางไฟล์เวอร์ชันใหม่ทั้งไฟล์ใน SQL Editor แล้วกด Run ติดตั้งใหม่ใช้ไฟล์ปัจจุบัน (v11b) ไฟล์เดียวพอ
 
 ### ตารางหลัก
 
@@ -225,18 +277,20 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 
 ### ประวัติเวอร์ชัน schema
 
-| เวอร์ชัน | PR | เพิ่มอะไร |
-| --- | --- | --- |
-| v11b | #24 | สาขาย่อยเห็นเฉพาะสินค้าที่ได้รับ (`private.carried`) |
-| v11 | #23 | โอนสต็อกหลัก → ย่อย (`transfer_stock`) สถิติสาขาใน `branch_summary` |
-| v10 | #22 | หลายสาขา ราคา/สต็อกต่อสาขา |
-| v9 | #16 | คืนเงินบางรายการ บาร์โค้ด track\_stock หน้าตา tile |
-| v8 | #14 | VAT ใบกำกับภาษี เครื่อง POS |
-| v7 | #8, #9, #10 | กะ บิลออฟไลน์ แก้ rate limiter (read-only transaction, service\_role) |
-| v6 | #7 | ใบเสร็จ `checkout_sale` จ่ายผสม |
-| v5 | #5 | Auth, staff, RLS, RPC-only, rate limit, `store_id` |
-| v4 | #3 | รูปสินค้า ยอดขายรายสินค้า |
-| v1-v3 | #2 | สต็อก ขาย สรุปพื้นฐาน |
+บรรทัดหัวไฟล์ `schema.sql` อธิบายแต่ละเวอร์ชัน เวอร์ชันถัดไปของคุณคือ v12
+
+| เวอร์ชัน | เพิ่มอะไร |
+| --- | --- |
+| v11b | สาขาย่อยเห็นเฉพาะสินค้าที่ได้รับ (`private.carried`) |
+| v11 | โอนสต็อกหลัก → ย่อย (`transfer_stock`) สถิติสาขาใน `branch_summary` |
+| v10 | หลายสาขา ราคา/สต็อกต่อสาขา |
+| v9 | คืนเงินบางรายการ บาร์โค้ด track\_stock หน้าตา tile |
+| v8 | VAT ใบกำกับภาษี เครื่อง POS |
+| v7 | กะ บิลออฟไลน์ แก้ rate limiter (read-only transaction, service\_role) |
+| v6 | ใบเสร็จ `checkout_sale` จ่ายผสม |
+| v5 | Auth, staff, RLS, RPC-only, rate limit, `store_id` |
+| v4 | รูปสินค้า ยอดขายรายสินค้า |
+| v1-v3 | สต็อก ขาย สรุปพื้นฐาน |
 
 ### กฎการแก้ schema
 
@@ -250,24 +304,20 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 
 ## Deployment
 
-ปล่อยจริงมี 4 ที่ แต่ละที่ทำแยกกัน เว็บและ APK อัตโนมัติ ฐานข้อมูลและ Edge Function ทำด้วยมือ
+หลังติดตั้งครั้งแรก การปล่อยเวอร์ชันใหม่มี 4 ส่วน เว็บและ APK อัตโนมัติ ฐานข้อมูลและ Edge Function ทำด้วยมือ
 
 | ส่วน | วิธีปล่อย | หมายเหตุ |
 | --- | --- | --- |
-| เว็บ | Vercel ต่อกับ GitHub: push/merge เข้า `main` = production, PR = preview | URL ปัจจุบัน `https://nextjs-boilerplate-zeta-kohl-49.vercel.app` ต้องตั้ง env 3 ตัวใน Vercel ทั้ง Production และ Preview |
-| ฐานข้อมูล | คนที่มีสิทธิ์ Supabase วาง `supabase/schema.sql` ใน SQL Editor → Run หลัง merge | สำรองก่อนทุกครั้ง (Database → Backups หรือ `pg_dump`) |
-| Edge Function | Dashboard → Edge Functions → `admin-users` → วางโค้ด → Deploy หรือ `supabase functions deploy admin-users --no-verify-jwt` | ต้องปิด Verify JWT (ฟังก์ชันตรวจ token เอง) ชื่อต้องเป็น `admin-users` เท่านั้น |
-| APK | `android.yml`: ทุก push ที่แก้ `mobile/**` บน `main` → analyze + test + build + เซ็น → GitHub Release `apk-<run>` เป็น latest | ลิงก์ถาวร `https://github.com/SuraSuri123/nextjs-boilerplate/releases/latest/download/stock-app.apk` กด build เองได้ด้วย workflow\_dispatch PR build ไม่ publish |
+| เว็บ | Vercel ต่อกับ GitHub: merge เข้า `main` = production, PR = preview | ตั้ง env 3 ตัวทั้ง Production และ Preview |
+| ฐานข้อมูล | วาง `supabase/schema.sql` ใน SQL Editor → Run ทันทีหลัง merge | สำรองก่อนทุกครั้ง (`pg_dump` หรือ Backups ของแผน Pro) |
+| Edge Function | deploy `admin-users` ใหม่เมื่อไฟล์เปลี่ยน | ปิด Verify JWT ทุกครั้ง |
+| APK | `android.yml`: push ที่แก้ `mobile/**` บน `main` → analyze + test + build + เซ็น → GitHub Release `apk-<run>` เป็น latest | build เองได้ด้วย Run workflow, PR build ไม่ publish |
 
-### การเซ็น APK
-
-- CI ถอด `ANDROID_KEYSTORE_BASE64` เป็นไฟล์ชั่วคราวแล้วเซ็นด้วย secret อีก 3 ตัว ถ้าไม่มี secret จะได้ APK เซ็นด้วย debug key ซึ่งอัปเดตทับของเดิมไม่ได้ และจะไม่ถูก publish
-- `.gitignore` กัน `*.jks`, `*.keystore`, `key.properties` ไว้แล้ว ห้าม commit
-- ถ้าย้ายรีโปไปบัญชีอื่น secret ไม่ตามไปในบางกรณี ต้องตั้ง 4 ตัวใหม่ด้วย key ตัวเดิม และลิงก์ดาวน์โหลด APK จะเปลี่ยนตามชื่อรีโปใหม่
+versionCode ของ APK = เลข run ของ Actions จึงเพิ่มขึ้นเสมอ
 
 ### CI ทุก PR (`checks.yml`)
 
-- `database`: รัน `supabase/tests/run.sh` ทั้งแบบติดตั้งใหม่และอัปเกรด
+- `database`: รัน `supabase/tests/run.sh` แบบติดตั้งใหม่ (เพิ่มแบบอัปเกรดได้เมื่อมี schema เวอร์ชันก่อนเก็บไว้)
 - `web`: lint + `next build`
 - `screens`: ถ่ายภาพเว็บและแอป 6 ขนาด ได้เป็น artifact `screens` (เก็บ 14 วัน)
 
@@ -275,54 +325,50 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 
 - เว็บ: Vercel → Deployments → เลือกตัวก่อน → Promote/Rollback
 - ฐานข้อมูล: รัน schema.sql เวอร์ชันก่อนไม่ลบสิ่งที่เพิ่มมา ต้องเขียน SQL ย้อนกลับเองหรือ restore backup
-- APK: revert โค้ดใน main แล้วให้ CI build ใหม่ (versionCode = เลข run ของ Actions จึงเพิ่มขึ้นเสมอ APK ตัวเก่ามีเลขต่ำกว่า ติดตั้งทับตัวใหม่ไม่ได้)
+- APK: revert โค้ดใน main แล้วให้ CI build ใหม่ (APK ตัวเก่ามีเลขต่ำกว่า ติดตั้งทับตัวใหม่ไม่ได้)
 
-## บัญชีและสิทธิ์ที่ต้องโอน
+## บริการที่ต้องสมัครเอง
 
-ทุกบัญชีตอนนี้เป็นของ Rene ทางเลือกที่แนะนำคือ **ร้านหรือ Rene ถือความเป็นเจ้าของต่อ แล้วเชิญ developer เป็นสมาชิก** เพื่อไม่ต้องย้ายข้อมูลและ URL ไม่เปลี่ยน โอนขาดเฉพาะเมื่อ developer จะดูแลแทนทั้งหมด
+ทุกบริการเปิดในชื่อของผู้รับช่วง (หรือของร้าน) ไม่มีบัญชีใดเชื่อมกับผู้พัฒนาเดิม
 
-| บริการ | ตอนนี้ | เชิญเป็นสมาชิก | โอนขาด | ผลกระทบถ้าโอนขาด |
-| --- | --- | --- | --- | --- |
-| GitHub repo `SuraSuri123/nextjs-boilerplate` (public) | บัญชีส่วนตัว Rene | Settings → Collaborators → Write/Maintain | Settings → Transfer ownership | URL repo และลิงก์ APK เปลี่ยน (GitHub redirect ให้ แต่ควรแจ้งเครื่องทุกเครื่อง) ต้องตั้ง secrets 4 ตัวใหม่ แอป GitHub ของ Vercel ต้องต่อใหม่ |
-| GitHub Actions secrets/variables | ใน repo | ผู้มีสิทธิ์ Admin แก้ได้ | ตั้งใหม่หลังโอน | ไม่มีใครอ่านค่าเดิมได้ ต้องมีไฟล์ keystore + รหัสจากช่องทางปลอดภัย |
-| Vercel project | บัญชี Rene (น่าจะเป็นแผน Hobby ฟรี ต้องตรวจ) | ต้องเป็น Team (Pro) ถึงเชิญได้ | Project Settings → Transfer | Hobby ใช้เชิงพาณิชย์ไม่ได้ตามเงื่อนไข Vercel ร้านค้าควรใช้ Pro หรือย้ายไปบัญชีร้าน ต้องตั้ง env 3 ตัว + domain ใหม่ |
-| Supabase project `GroceryStore` (`wottlcasgqhrcupiamxa`) | org ของ Rene | Organization → Team → Invite (Developer/Admin) | Project Settings → Transfer project ไป org อื่น | URL และ key ไม่เปลี่ยน ข้อมูลอยู่ครบ ควร rotate secret key หลังโอน |
-| Cloudflare Turnstile widget | บัญชี Cloudflare ของ Rene | เพิ่มสมาชิกบัญชี | สร้าง widget ใหม่ในบัญชีใหม่ | ต้องเปลี่ยน site key ในเว็บ + secret ใน Supabase Auth |
-| Android signing key | ไฟล์ในโฟลเดอร์โปรเจกต์ + GitHub secrets | — | ส่งไฟล์ + รหัสแยกช่องทาง | ดูหัวข้อ Env vars และ secrets |
-| บัญชีเจ้าของร้านในระบบ (owner) | อีเมลของเจ้าของ | developer ใช้บัญชีพนักงานทดสอบของตัวเอง | — | อย่าให้ developer ใช้บัญชี owner จริง |
-| โดเมน (ถ้ามีในอนาคต) | ยังใช้ `*.vercel.app` | — | — | ถ้าเพิ่มโดเมน ต้องแก้ `ALLOWED_ORIGINS` และ hostname ใน Turnstile |
+| บริการ | ใช้ทำอะไร | แผนที่พอ | หมายเหตุ |
+| --- | --- | --- | --- |
+| GitHub | เก็บโค้ด, CI, build APK, แจก APK | Free (private repo มี Actions ~2,000 นาที/เดือน) | ใช้ร่วมกับ Vercel |
+| Supabase | ฐานข้อมูล, Auth, Storage รูปสินค้า, Edge Function | Free เริ่มได้ ร้านจริงแนะนำ Pro (backup รายวัน, project ไม่ถูก pause เมื่อไม่มีคนใช้ 7 วัน) | region Singapore |
+| Vercel (หรือโฮสต์ Next.js อื่น) | เว็บหลังร้าน | Pro สำหรับใช้เชิงพาณิชย์ | ต้องรองรับ Next.js 16 |
+| ผู้ให้บริการโดเมน | โดเมนเว็บ | — | ตั้ง DNS ตาม Vercel |
+| Cloudflare | Turnstile CAPTCHA | Free | ไม่บังคับ |
+| Password manager | เก็บ keystore และรหัสต่าง ๆ | — | สำรองไว้นอกเครื่องอย่างน้อย 1 ที่ |
 
-สิ่งที่ต้องคุยกันในสัญญาส่งมอบ: ใครเป็นเจ้าของโค้ดและข้อมูลลูกค้า, license ของโค้ด (ตอนนี้ repo เป็น public และยังไม่มีไฟล์ LICENSE), ใครจ่ายค่าบริการรายเดือน, ข้อตกลงรักษาความลับข้อมูลร้าน (PDPA)
+ค่าธรรมเนียมและเงื่อนไขแผนเปลี่ยนได้ ตรวจที่เว็บผู้ให้บริการก่อนสมัคร
 
 ## ปัญหาที่รู้อยู่และงานค้าง
 
-ปัญหาที่รบกวนการใช้งานจริงมากที่สุดคือ CAPTCHA ตอนล็อกอิน รายการเรียงจากสำคัญมากไปน้อย (สถานะ ณ 15 ธ.ค. 2026)
+รายการในโค้ดที่ยังไม่เสร็จหรือมีข้อจำกัด เรียงจากสำคัญมากไปน้อย
 
 | เรื่อง | สถานะ | ต้องทำ |
 | --- | --- | --- |
-| Cloudflare Turnstile ตอนล็อกอิน | 12 ธ.ค. เปิด CAPTCHA ใน Supabase แล้วล็อกอินแอปล้มทุกครั้ง `captcha_failed (invalid-input-response)` คาดว่า provider ยังเป็น hCaptcha หรือ secret ผิด widget แนะนำให้ปิดไว้ก่อน ยังไม่ได้ยืนยันสถานะปัจจุบัน | ตรวจว่า Supabase Auth ตั้ง provider = Turnstile + secret ของ widget เดียวกับ site key + hostname Vercel ทดสอบทั้งเว็บและแอป (แอปใช้ WebView เปิด `/captcha`) ก่อนเปิดจริง |
+| ยังไม่มีระบบสำรองข้อมูลอัตโนมัติ | ไม่มีในโค้ด | ตั้ง `pg_dump` ตามเวลา (เช่น GitHub Actions เก็บไฟล์เข้ารหัส) หรือใช้ Supabase Pro และทดสอบ restore อย่างน้อย 1 ครั้งก่อนเปิดร้าน |
 | เลขใบกำกับภาษีอย่างย่ออาจข้าม | เมื่อบิลถูกปฏิเสธหลังใช้เลขไปแล้ว | ต้องแก้ก่อนเปิดสวิตช์ใบกำกับอย่างย่อ (กรมสรรพากรต้องการเลขต่อเนื่อง) |
-| ยังไม่ได้อนุมัติเครื่อง POS จากกรมสรรพากร | สวิตช์ tax invoice ปิด พิมพ์ใบเสร็จรับเงิน | เมื่อได้เลขเครื่อง: ลงทะเบียนเครื่องในเว็บ เปิดสวิตช์ ตรวจรูปแบบใบกำกับกับนักบัญชี |
-| ยังไม่มีแผนสำรองและทดสอบ restore | Supabase Free ไม่มี backup ที่ดาวน์โหลดได้ | ตั้ง `pg_dump` ตามเวลา (เช่น GitHub Actions เก็บไฟล์เข้ารหัส) หรืออัปเกรด Pro และทดสอบ restore อย่างน้อย 1 ครั้ง |
-| ล็อกอินผิดซ้ำไม่ล็อก PIN | สัญญาไว้ในแผนแต่ยังไม่ทำ มีแค่ rate limit ของ Supabase Auth | เพิ่ม PIN lockout หรือพึ่ง CAPTCHA |
-| แอปไม่มีตัวเลือกสาขาในหน้าสต็อก | พนักงานสาขาหลักรับเข้าได้เฉพาะสาขาตัวเอง โอนสต็อกทำได้เฉพาะในเว็บ | เพิ่มในแอปถ้าร้านต้องการ |
+| ใบกำกับภาษีอย่างย่อต้องได้รับอนุมัติ | สวิตช์ tax invoice ปิดเป็นค่าเริ่มต้น พิมพ์ใบเสร็จรับเงิน | เมื่อร้านได้เลขเครื่อง POS จากกรมสรรพากร: ลงทะเบียนเครื่องในเว็บ เปิดสวิตช์ ตรวจรูปแบบกับนักบัญชี |
+| ล็อกอินผิดซ้ำไม่ล็อก PIN | ยังไม่ทำ มีแค่ rate limit ของ Supabase Auth และของระบบ | เพิ่ม PIN lockout หรือเปิด CAPTCHA |
+| CAPTCHA ตั้งผิดแล้วล็อกอินไม่ได้ทุกเครื่อง | เคยเกิด: provider ไม่ใช่ Turnstile หรือ secret คนละ widget | ทำตามขั้นที่ 5 ตามลำดับ ทดสอบทั้งเว็บและแอป |
+| แอปไม่มีตัวเลือกสาขาในหน้าสต็อก | พนักงานสาขาหลักรับเข้าได้เฉพาะสาขาตัวเอง โอนสต็อกทำได้เฉพาะในเว็บ | เพิ่มถ้าร้านต้องการ |
 | เปอร์เซ็นต์ 7/30 วันในหน้าภาพรวม | เทียบวันนี้ที่ยังไม่จบกับวันเต็ม | แก้สูตรให้เทียบช่วงเวลาเดียวกัน |
-| เปิด track\_stock กลับ | จำนวนเก่าค้างอยู่ | บังคับนับสต็อกหรือเตือน |
-| APK รุ่นเก่ายังใช้คำว่า "ยกเลิกบิล" | แก้ใน APK ใหม่แล้ว | ตรวจทุกเครื่องใช้ APK ล่าสุด |
-| pre-release `apk-21` ที่ค้างจากการทดสอบ | ยังอยู่ใน Releases | ลบทิ้ง |
-| `README.md` เก่า | ยังเขียนว่า "ไม่ต้องล็อกอิน ไม่มีใบเสร็จ" ซึ่งไม่จริงแล้ว | ให้อ้างอิง `docs/HANDOFF.md` และเขียนใหม่ |
+| เปิด track_stock กลับ | จำนวนเก่าค้างอยู่ | บังคับนับสต็อกหรือเตือน |
 | กล้องสแกนบาร์โค้ด | ML Kit แบบ unbundled ต้องมี Google Play services และเน็ตตอนใช้ครั้งแรก | ทดสอบบนเครื่องจริงของร้าน |
+| `README.md` | เนื้อหาบางส่วนเก่า (เขียนตอนยังไม่มีล็อกอินและใบเสร็จ) | ใช้เอกสารนี้แทน แล้วเขียน README ใหม่ |
 
-บทเรียนที่เคยพังมาแล้ว (อย่าให้เกิดซ้ำ):
+บทเรียนจากการพัฒนาที่ผ่านมา (อย่าให้เกิดซ้ำ):
 
-- PostgREST รันฟังก์ชัน `stable` แบบ read-only ตัว rate limiter (`private.check_request`) จึงต้องข้ามเมื่อ `transaction_read_only` เปิด และต้อง grant ให้ `service_role` ด้วย ไม่งั้นล็อกอินและเพิ่มพนักงานพัง
-- PR ซ้อนกัน (stacked) ถูก merge เข้า branch ผิด 2 ครั้ง: ให้ทุก PR ชี้ `main` แล้วเขียนว่า "merge หลัง #N"
+- PostgREST รันฟังก์ชัน `stable` แบบ read-only ตัว rate limiter (`private.check_request`) จึงต้องข้ามเมื่อ `transaction_read_only` เปิด และต้อง grant ให้ `service_role` ด้วย ไม่งั้นล็อกอินและเพิ่มพนักงานพัง (โค้ดปัจจุบันแก้แล้ว อย่าถอดออก)
+- Edge Function ต้องชื่อ `admin-users` และปิด Verify JWT ไม่งั้นเพิ่มพนักงานไม่ได้
 - ดู error จริงจาก Supabase → Logs (postgres\_logs, auth\_logs) ไม่ใช่จากข้อความที่แอปแสดง
-- Edge Function เคย deploy ผิดชื่อ (`admin-user`) และเปิด Verify JWT ไว้ ทำให้เพิ่มพนักงานไม่ได้
+- PR ซ้อนกัน (stacked) เคยถูก merge เข้า branch ผิด: ให้ทุก PR ชี้ `main`
 
 ## Roadmap
 
-เป้าหมายระยะยาวคือ POS ระดับเดียวกับแอป POS เชิงพาณิชย์ แต่หน้าตาและชื่อเป็นของเราเอง ลำดับด้านล่างมาจากแผนที่ Rene อนุมัติ (11 ธ.ค. 2026) ตัดขั้นที่เสร็จแล้วออก ควรคุยกับ Rene ก่อนเริ่มแต่ละขั้น เพราะลำดับเคยเปลี่ยนตามความต้องการของร้าน
+เป้าหมายระยะยาวคือ POS ระดับเดียวกับแอป POS เชิงพาณิชย์ แต่หน้าตาและชื่อเป็นของตัวเอง (ห้ามลอกแอปอื่น) ลำดับด้านล่างมาจากแผนเดิม ตัดขั้นที่เสร็จแล้วออก ปรับตามความต้องการของร้านที่ใช้จริง
 
 เสร็จแล้ว: auth + ความปลอดภัย, แยกเว็บหลังร้าน/แอปหน้าร้าน, หน้า POS + ใบเสร็จ, ออฟไลน์ + กะ, CI + reviewer, ทุกขนาดจอ, VAT, คืนเงิน, dark mode, บาร์โค้ด, กราฟ, หลายสาขา + โอนสต็อก
 
@@ -331,7 +377,7 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 1. **ปิดงานค้าง** ในหัวข้อก่อนหน้า (CAPTCHA, backup, เลขใบกำกับข้าม, PIN lockout)
 2. **สินค้าขั้นสูง**: ตัวเลือก (variants), modifiers, สินค้าชุด (composite), นำเข้า/ส่งออก CSV
 3. **การขายเต็มรูปแบบ**: ส่วนลดสำเร็จรูป, พักบิล, PromptPay QR, PIN ผู้จัดการอนุมัติ, ใบลดหนี้ (credit note) เมื่อคืนเงินบิลที่มีใบกำกับ (ตรวจว่ามีแล้วหรือยัง)
-4. **เครื่องพิมพ์และลิ้นชัก**: Bluetooth ESC/POS 58mm พิมพ์เป็นรูปเพื่อภาษาไทย (รอรุ่นเครื่องจากร้าน)
+4. **เครื่องพิมพ์และลิ้นชัก**: Bluetooth ESC/POS 58mm พิมพ์เป็นรูปเพื่อภาษาไทย (เลือกรุ่นเครื่องกับร้าน)
 5. **สมาชิกและแต้ม**: ค่าเริ่มต้น 25 บาท = 1 แต้ม, 10 แต้ม = 1 บาท, แลกแต้มเฉพาะออนไลน์
 6. **สต็อกขั้นสูง**: ผู้ขาย (suppliers), ใบสั่งซื้อ (PO), นับสต็อกทั้งร้าน
 7. **พนักงาน**: ลงเวลาเข้าออกงาน
@@ -339,7 +385,7 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 9. **แจ้งเตือนและสำรองข้อมูล**: สรุปรายวัน/สัปดาห์/เดือนเป็น local notification เปิดปิดได้
 10. **หลายร้าน (multi-store service)**: ใช้ `store_id` ที่เตรียมไว้แล้ว เปิดให้ร้านอื่นใช้ฐานเดียวกัน
 
-ไม่ต้องทำ: ฟีเจอร์ร้านอาหาร (ร้านเป็นร้านของชำ) ทางเลือกระยะยาวที่ Rene เคยพูดถึง: API เขียนด้วย Rust แทนการเรียก Supabase ตรง (จุดเปลี่ยนคือ `lib/api.ts` และ `mobile/lib/api.dart` เท่านั้น)
+ไม่ต้องทำ: ฟีเจอร์ร้านอาหาร (ร้านเป็นร้านของชำ) ทางเลือกระยะยาว: API เขียนด้วย Rust แทนการเรียก Supabase ตรง (จุดเปลี่ยนคือ `lib/api.ts` และ `mobile/lib/api.dart` เท่านั้น)
 
 ## Coding conventions และวิธีทำงาน
 
@@ -358,7 +404,7 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 - ทุกงานทำใน branch แยก เปิด PR เข้า `main` เท่านั้น ไม่ทำ stacked PR
 - ก่อนส่ง PR ให้เจ้าของ merge (ตาม `AGENTS.md`): `supabase/tests/run.sh` ผ่านทั้งติดตั้งใหม่และอัปเกรด, รัน reviewer (`.claude/agents/reviewer.md` หรือคนรีวิวตาม checklist ในไฟล์นั้น), Checks เขียว, ดูภาพ `screens` ทุกขนาด
 - ใน PR เขียนภาษาไทยให้เจ้าของร้านอ่านได้: มีอะไรใหม่, ต้องรัน SQL ไหม, ต้องลง APK ใหม่ไหม, สิ่งที่ต้องลองบนมือถือจริง (กล้อง เครื่องพิมพ์ เน็ตหลุด ค่าใน dashboard)
-- ทุกครั้งที่ schema เปลี่ยน ให้เตรียมคู่มือภาษาไทยสั้น ๆ สำหรับเจ้าของ (ตัวอย่าง `stock-web/v11/README-th.md`)
+- ทุกครั้งที่ schema เปลี่ยน ให้เตรียมคู่มือภาษาไทยสั้น ๆ สำหรับเจ้าของ บอกว่าต้องรัน SQL ไหม ต้องลง APK ใหม่ไหม และต้องลองอะไรบนเครื่องจริง
 
 ### การคุยกับเจ้าของ
 
@@ -366,28 +412,30 @@ supabase/tests/run.sh path/to/old-schema.sql   # อัปเกรดจาก�
 - งานใหญ่เสนอแผนก่อน รออนุมัติแล้วค่อยเขียนโค้ด
 - SQL ที่แก้ฐานข้อมูลจริง ให้เจ้าของหรือผู้ดูแลที่ตกลงกันเป็นคนกด Run และสำรองก่อนทุกครั้ง
 
-## Checklist วันส่งมอบ
+## Checklist ติดตั้งและเปิดใช้งาน
 
 ทำตามลำดับ ติ๊กทีละข้อเมื่อเสร็จ
 
-**Rene ทำก่อนส่งมอบ**
+**ตั้งค่า**
 
-- [ ] ตัดสินใจว่าจะเชิญเป็นสมาชิก หรือโอนความเป็นเจ้าของขาด และเขียนข้อตกลง (ความเป็นเจ้าของโค้ด license ค่าบริการ PDPA)
-- [ ] สำรองฐานข้อมูลจริง 1 ชุด (`pg_dump`) เก็บไว้เอง
-- [ ] ย้าย keystore + รหัสไป password manager แล้วแชร์ให้ developer ทางนั้น
-- [ ] เชิญ developer เข้า GitHub repo, Supabase org, Vercel (team), Cloudflare
-- [ ] ส่งลิงก์เอกสารนี้ + ไฟล์ `docs/HANDOFF.md` ในรีโป
+- [ ] เปลี่ยน applicationId ชื่อแอป ชื่อเว็บ ไอคอน (ขั้นที่ 1)
+- [ ] สร้าง GitHub repo ของตัวเองแล้ว push ซอร์ส
+- [ ] สร้าง Supabase project, รัน `schema.sql`, ปิด sign-ups, สร้างบัญชีเจ้าของ
+- [ ] deploy Edge Function `admin-users` (ปิด Verify JWT) และตั้ง `ALLOWED_ORIGINS`
+- [ ] ตั้ง Vercel + env 3 ตัว + โดเมน
+- [ ] สร้าง signing key ของตัวเอง เก็บใน password manager ใส่ 4 secret ใน GitHub
+- [ ] แก้ `mobile/supabase.json` แล้ว build APK ที่เซ็นแล้ว
 
-**Developer ทำในสัปดาห์แรก**
+**ทดสอบก่อนเปิดร้าน**
 
-- [ ] clone รีโป ติดตั้งตามหัวข้อ local setup และรัน `supabase/tests/run.sh` ผ่าน
-- [ ] สร้าง Supabase project dev แยก เปิดเว็บและแอปต่อกับ dev ได้
-- [ ] เปิด PR เล็ก ๆ 1 อัน (เช่น แก้ `README.md`) ให้ Checks เขียว และ Vercel preview ขึ้น
-- [ ] กด build APK ผ่าน workflow\_dispatch แล้วติดตั้งทับแอปเดิมบนมือถือทดสอบได้ (ยืนยันว่า signing ถูก)
-- [ ] ตั้ง backup อัตโนมัติและทดสอบ restore ลง project dev
-- [ ] แก้ CAPTCHA และยืนยันกับ Rene ว่าล็อกอินทุกเครื่องได้
+- [ ] `supabase/tests/run.sh` ผ่าน และ Checks ใน GitHub เขียว
+- [ ] เจ้าของล็อกอินเว็บได้ และกลายเป็น owner
+- [ ] เพิ่มพนักงาน 1 คน แล้วล็อกอินแอปด้วย username + PIN ได้
+- [ ] ขาย 1 บิลออนไลน์ และ 1 บิลตอนปิดเน็ต แล้วเปิดเน็ตดูว่าซิงค์ครั้งเดียว
+- [ ] คืนเงิน 1 รายการ ดูสต็อกและยอดในสรุปรายวัน
+- [ ] ติดตั้ง APK เวอร์ชันถัดไปทับของเดิมได้ (ยืนยันว่า signing ถูก)
+- [ ] ตั้งสำรองข้อมูลและทดสอบ restore ลง project dev
 
-**หลังส่งมอบเสร็จ**
+**ถ้าจะเปิด CAPTCHA**
 
-- [ ] rotate Supabase secret key, รหัสฐานข้อมูล, Turnstile secret และรหัสผ่านที่แชร์กันระหว่างส่งมอบ
-- [ ] ถอดสิทธิ์คนที่ไม่ได้ดูแลแล้วออกจากทุกบริการ
+- [ ] ทุกเครื่องลง APK ที่มี `CAPTCHA_URL` แล้ว จึงเปิด CAPTCHA ใน Supabase และทดสอบล็อกอินทั้งเว็บและแอป
