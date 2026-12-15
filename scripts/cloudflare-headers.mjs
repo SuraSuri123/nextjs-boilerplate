@@ -5,8 +5,11 @@ import { writeFileSync } from 'node:fs';
 
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL;
 if (!supabase) {
+  // On Cloudflare Pages (CF_PAGES=1) a missing URL means a broken site: stop the deploy.
+  // Elsewhere (e.g. a Vercel preview without the variable) just say so.
   console.error('NEXT_PUBLIC_SUPABASE_URL is not set: the site could not reach the database.');
-  process.exit(1);
+  if (process.env.CF_PAGES) process.exit(1);
+  process.exit(0);
 }
 const turnstile = 'https://challenges.cloudflare.com';
 
