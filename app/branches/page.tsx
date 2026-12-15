@@ -172,7 +172,7 @@ function BranchBlock({
 }) {
   return (
     <li className={`card flex flex-col transition-colors hover:border-brand ${b.is_active ? '' : 'opacity-60'}`}>
-      <Link href={`/branches/${b.branch_id}`} className="block flex-1 p-4 active:bg-brand-soft">
+      <Link href={`/branches/view?id=${b.branch_id}`} className="block flex-1 p-4 active:bg-brand-soft">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className={`truncate text-lg font-bold ${b.is_active ? '' : 'line-through'}`}>{b.name}</p>

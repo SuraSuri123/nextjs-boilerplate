@@ -15,7 +15,7 @@
 2. เปิด SQL Editor วางไฟล์ `supabase/schema.sql` แล้วกด Run (รันซ้ำได้: ถ้าอัปเดตโค้ดเวอร์ชันใหม่ ให้รันไฟล์นี้อีกครั้ง ข้อมูลเดิมไม่หาย)
 3. คัดลอก `.env.example` เป็น `.env.local` แล้วใส่ URL และ anon key จาก Project Settings → API
 4. `npm install` แล้ว `npm run dev` เปิด http://localhost:3000
-5. ขึ้นเว็บจริง: deploy บน Vercel แล้วใส่ตัวแปร env สองตัวเดียวกัน
+5. ขึ้นเว็บจริง: Cloudflare Pages, build command `npm run build`, output `out`, ใส่ตัวแปร env ชุดเดียวกัน
 
 ## โครงสร้าง (Structure)
 

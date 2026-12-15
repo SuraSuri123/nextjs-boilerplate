@@ -68,7 +68,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx eslint
-      - run: npx next build
+      - run: npm run build
 
   screens:
     runs-on: ubuntu-latest
@@ -115,8 +115,9 @@ jobs:
       - name: Website
         run: |
           npm ci
-          npx next build
-          nohup npx next start -p 3005 > "$RUNNER_TEMP/web.log" 2>&1 &
+          npm run build
+          # Served the way Cloudflare Pages serves it: plain files plus _headers and _redirects.
+          nohup npx --yes wrangler@4.173.1 pages dev out --port 3005 --ip 127.0.0.1 > "$RUNNER_TEMP/web.log" 2>&1 &
 
       - name: App (as a web page)
         working-directory: mobile

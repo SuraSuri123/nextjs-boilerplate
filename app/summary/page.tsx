@@ -543,7 +543,7 @@ function BranchCompare({ from, to }: { from: string; to: string }) {
       <ul className="grid gap-2 sm:grid-cols-2">
         {rows.map((r) => (
           <li key={r.branch_id}>
-            <Link href={`/branches/${r.branch_id}`} className={`card-link p-3 ${r.is_active ? '' : 'opacity-60'}`}>
+            <Link href={`/branches/view?id=${r.branch_id}`} className={`card-link p-3 ${r.is_active ? '' : 'opacity-60'}`}>
               <div className="flex items-baseline justify-between gap-2">
                 <p className="truncate font-semibold">
                   {r.name}
