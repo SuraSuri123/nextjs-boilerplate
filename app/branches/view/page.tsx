@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import LineChart, { dayBars } from '@/components/LineChart';
 import BranchSheet from '@/components/BranchSheet';
 import ProductImage from '@/components/ProductImage';
@@ -38,9 +38,20 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'best', label: 'สินค้าขายดี' },
 ];
 
-/** v11: one branch's own page: its sales chart, stock, bills and best sellers. */
-export default function BranchPage() {
-  const id = Number(useParams<{ id: string }>().id);
+/**
+ * v11: one branch's own page: its sales chart, stock, bills and best sellers.
+ * The branch comes from ?id= so the site can be built as plain files.
+ */
+export default function BranchPageRoute() {
+  return (
+    <Suspense>
+      <BranchPage />
+    </Suspense>
+  );
+}
+
+function BranchPage() {
+  const id = Number(useSearchParams().get('id'));
   const router = useRouter();
   const today = todayTH();
   const [list, setList] = useState<Branch[] | null>(null);

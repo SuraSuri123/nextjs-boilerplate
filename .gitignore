@@ -47,3 +47,6 @@ next-env.d.ts
 # test helpers
 /tests/*/node_modules
 /screens/
+
+# cloudflare (wrangler pages dev)
+/.wrangler/

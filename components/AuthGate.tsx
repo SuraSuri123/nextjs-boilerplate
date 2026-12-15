@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import BottomNav, { SideNav } from '@/components/BottomNav';
-import { myProfile, signOut } from '@/lib/api';
+import { hasSession, myProfile, signOut } from '@/lib/api';
 import { errorText } from '@/lib/format';
 import type { Profile } from '@/types/database';
 
@@ -28,8 +28,18 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (onLogin) return;
     let live = true;
-    myProfile()
+    // Signed out (new browser, sign-in expired): straight to the sign-in page.
+    // my_profile is for signed-in users only, so asking it would just fail.
+    hasSession()
+      .then(async (yes) => {
+        if (!yes) {
+          if (live) router.replace('/login');
+          return undefined;
+        }
+        return myProfile();
+      })
       .then(async (p) => {
+        if (p === undefined) return;
         if (!live) return;
         if (!p || p.role !== 'owner') {
           await signOut();
@@ -38,7 +48,15 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         }
         setMe(p);
       })
-      .catch((e) => live && setError(errorText(e)));
+      .catch((e) => {
+        if (!live) return;
+        // A sign-in that has run out shows up as a refused call: sign in again.
+        if (/jwt|permission denied for function my_profile/i.test(String((e as Error)?.message))) {
+          router.replace('/login');
+          return;
+        }
+        setError(errorText(e));
+      });
     return () => {
       live = false;
     };

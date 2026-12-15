@@ -66,6 +66,12 @@ export const STAFF_DOMAIN = 'staff.local';
 let profile: Promise<Profile | null> | null = null;
 
 /** Who is signed in, which shop, what they may do. Null = not a member. */
+/** Whether this browser holds a sign-in at all (read locally, no network call). */
+export async function hasSession(): Promise<boolean> {
+  const { data } = await db().auth.getSession();
+  return !!data.session;
+}
+
 export function myProfile(fresh = false): Promise<Profile | null> {
   if (fresh || !profile) {
     profile = unwrap<Profile | null>(db().rpc('my_profile')).catch((e) => {

@@ -106,8 +106,8 @@ if (WEB) {
     // v11: each branch's own page (opened from its block), and filling a branch up from the main one.
     await page.goto(WEB + '/branches');
     await page.waitForLoadState('networkidle');
-    const blocks = await page.locator('main a[href^="/branches/"]').evaluateAll((as) =>
-      as.map((a) => a.getAttribute('href')).filter((h) => /^\/branches\/\d+$/.test(h)),
+    const blocks = await page.locator('main a[href^="/branches/view?id="]').evaluateAll((as) =>
+      as.map((a) => a.getAttribute('href')).filter((h) => /^\/branches\/view\?id=\d+$/.test(h)),
     );
     if (blocks.length < 2) problems.push(`web ${size.name} /branches: ${blocks.length} branch blocks, want 2`);
     for (const [i, href] of blocks.slice(0, 2).entries()) {
