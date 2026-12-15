@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Local Cloudflare Pages server (wrangler pages dev).
+    ".wrangler/**",
   ]),
 ]);
 

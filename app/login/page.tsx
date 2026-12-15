@@ -68,7 +68,7 @@ export default function LoginPage() {
         throw new Error('เว็บนี้สำหรับเจ้าของร้าน พนักงานใช้แอพในมือถือ');
       }
       // A full load so the page guard sees the new session cookie.
-      location.replace('/');
+      location.replace('/stock');
     } catch (err) {
       setError(errorText(err));
       setPassword('');
